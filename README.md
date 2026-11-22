@@ -1,6 +1,6 @@
 # SillyTavern 持续记忆插件 (ST-Persistent-Memory)
 
-[![Version](https://img.shields.io/badge/version-v0.1.49-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
+[![Version](https://img.shields.io/badge/version-v0.1.50-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.12.0+-purple.svg)](https://github.com/SillyTavern/SillyTavern)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -119,7 +119,7 @@
 
 ### 方式二：手动离线包安装
 
-1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.49.zip`。
+1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.50.zip`。
 2. 解压到 SillyTavern 的扩展目录中：
    ```text
    SillyTavern/public/scripts/extensions/third-party/ST-Persistent-Memory/
@@ -201,13 +201,13 @@ window.__persistentMemory.digestNow();
 
 ## 🧪 自动化测试与独立复现
 
-本插件随包提供完整的离线端到端测试工程（包含全部 142 项测试用例与微型运行环境 Mock）。任何审计人员或开发者均可在下载或解压本插件后直接独立运行核验：
+本插件随包提供完整的离线端到端测试工程（包含全部 146 项测试用例与微型运行环境 Mock）。任何审计人员或开发者均可在下载或解压本插件后直接独立运行核验：
 
 ```bash
 # 进入插件根目录
 cd ST-Persistent-Memory
 
-# 运行全量 142 项自动化回归测试矩阵
+# 运行全量 146 项自动化回归测试矩阵
 npm test
 # 或者使用 node 原生直接执行：
 node test/test-matrix.mjs
@@ -244,11 +244,34 @@ node test/test-matrix.mjs
   - **T140**：纯 JS CRC-32 查表一致性与 PKZIP 经典 32 位规范容量边界契约 (P2-04)；
 - **T141 ~ T142 (v0.1.49 数据一致性闭环)**：
   - **T141**：双重持久化失败事务回滚后，同步恢复宿主元数据 (`metadata[MODULE_NAME]`)，断言后续 `clearStateCache()` + `loadCurrentState()` 重载不复活脏数据 (P1 闭环)；
-  - **T142**：伴随同步标签错误清除 (`state.last_sync_error = null`) 纳入原子事务落盘，断言重载后错误不复活 (P2 闭环)。
+  - **T142**：伴随同步标签错误清除 (`state.last_sync_error = null`) 纳入原子事务落盘，断言重载后错误不复活 (P2 闭环)；
+- **T143 ~ T146 (v0.1.50 打包器规范边界、容灾自愈与观察者一致性)**：
+  - **T143**：ZIP 打包器极端容量防御与符号链接过滤测试 (文件名 > 0xFFFF 拒绝、条目数 $\ge 65535$ 拒绝、中央目录/偏移安全整数与 4 GiB 边界防御、`scanEntries` 自动跳过符号链接防越界) (P2 闭环)；
+  - **T144**：宿主元数据与 localStorage 容灾同步自愈策略测试 (单侧本地故障降级不阻断、宿主崩溃元数据陈旧时基于本地备份 revision 自愈还原、宿主缺失元数据时平滑恢复) (P1/P2 闭环)；
+  - **T145**：事务执行与多会话切换隔离契约测试 (跨会话切换严格按 chatId 隔离寻址与深拷贝隔离，杜绝跨会话状态污染) (P1/P2 闭环)；
+  - **T146**：事务回滚时的状态变更监听器一致性与观察者契约测试 (异常回滚触发时 `onStateChange` 严格向外部观察者广播回滚后的干净快照，绝不驻留脏数据) (P2 闭环)。
 
 ---
 
 ## 📝 版本历史
+
+### v0.1.50 (打包器经典 ZIP 规范边界闭环、宿主与本地容灾自愈、会话切换隔离与观察者一致性；146 项金标测试矩阵)
+
+针对第五轮代码审计报告提出的打包器边界防御与生产容灾恢复建议，进入“稳定性收敛”阶段并完成核心闭环：
+1. **P2 打包器经典 ZIP 32 位规范边界与截断防御闭环 (`scripts/pack-zip.mjs`, T143)**：
+   - 彻底修复中央目录尺寸与偏移量提前通过 `>>> 0` 截断导致的容量防御失效问题；
+   - 严格引入 `Number.isSafeInteger` 与 `>= MAX_CLASSIC_ZIP_SIZE (4 GiB)` 边界校验，确保超限时主动拒绝而非高位截断；
+   - 增加 16 位文件名长度上限校验 (`nameBuf.length > 0xFFFF`) 与 65535 条目上限硬约束；
+   - 增加符号链接跳过独立自动化测试，杜绝目录穿越与外部越界引用。
+2. **P1/P2 宿主元数据与 localStorage 容灾自愈策略 (`src/state.js`, T144)**：
+   - 建立宿主与本地双重存储的容错自愈机制：若宿主崩溃导致元数据版本落后于本地备份，系统自动感知并采纳本地高版本执行自愈；
+   - 宿主元数据缺失时支持从本地备份安全恢复；宿主保存成功但本地备份发生配额满等单侧异常时保持业务优雅降级可用。
+3. **P1/P2 事务执行与多会话切换隔离契约 (`src/state.js`, T145)**：
+   - 验证在多会话并发切换场景下，`stateCacheMap` 严格基于 `chatId` 隔离寻址与快照维护，杜绝跨会话数据交叉污染。
+4. **P2 事务回滚观察者一致性保障 (`src/state.js`, T146)**：
+   - 确保 `batchUpdate` 发生异常回滚时，全局 `onStateChange` 订阅者精准接收回滚后的干净快照通知，绝不向外部 UI 或生态宏暴露中间脏数据。
+5. **全量测试矩阵扩展至 146 项全绿金标通过**：
+   - 新增 **T143 ~ T146** 契约测试，全量 146 项自动化测试全部一次性通过 (`node test/test-matrix.mjs` 达成 **146/146 PASS, 0 FAIL**)。
 
 ### v0.1.49 (事务回滚宿主元数据闭环、同步标签错误持久化、ZIP容量边界防御；142 项金标测试矩阵)
 

@@ -6,6 +6,7 @@
 import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 import { fileURLToPath } from 'url';
 
 // 模拟 SillyTavern 环境
@@ -93,7 +94,8 @@ import {
     sanitizeLorebookRef,
     getMemoryLineage,
     clearStateCache,
-    getCurrentChatId
+    getCurrentChatId,
+    onStateChange
 } from '../src/state.js';
 
 import {
@@ -323,7 +325,10 @@ import {
 } from '../src/sdk.js';
 import {
     calculateCrc32,
-    buildStandardZip
+    buildStandardZip,
+    scanEntries,
+    MAX_CLASSIC_ZIP_ENTRIES,
+    MAX_CLASSIC_ZIP_SIZE
 } from '../scripts/pack-zip.mjs';
 
 let passed = 0;
@@ -3180,30 +3185,30 @@ Intermediate analysis details...
     });
 
     // ─────────────────────────────────────────────────────────────
-    // T71: 全工程版本标识严格一致性核验 (0.1.49)
+    // T71: 全工程版本标识严格一致性核验 (0.1.50)
     // ─────────────────────────────────────────────────────────────
-    test('T71: 全工程版本标识严格一致性核验 (manifest, config, package, index 与各模块头部统一为 0.1.49)', () => {
+    test('T71: 全工程版本标识严格一致性核验 (manifest, config, package, index 与各模块头部统一为 0.1.50)', () => {
         const currentFile = fileURLToPath(import.meta.url);
         const rootDir = path.resolve(path.dirname(currentFile), '../');
 
         // 1. manifest.json
         const manifestPath = path.join(rootDir, 'manifest.json');
         const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        assert.strictEqual(manifest.version, '0.1.49', 'manifest.json 版本号应为 0.1.49');
+        assert.strictEqual(manifest.version, '0.1.50', 'manifest.json 版本号应为 0.1.50');
 
         // 2. src/config.js
-        assert.strictEqual(EXTENSION_VERSION, '0.1.49', 'config.js EXTENSION_VERSION 应为 0.1.49');
+        assert.strictEqual(EXTENSION_VERSION, '0.1.50', 'config.js EXTENSION_VERSION 应为 0.1.50');
 
         // 3. package.json
         const pkgPath = path.join(rootDir, 'package.json');
         const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-        assert.strictEqual(pkg.version, '0.1.49', 'package.json 版本号应为 0.1.49');
+        assert.strictEqual(pkg.version, '0.1.50', 'package.json 版本号应为 0.1.50');
 
         // 4. index.js
         const indexPath = path.join(rootDir, 'index.js');
         const indexContent = fs.readFileSync(indexPath, 'utf8');
-        assert.ok(indexContent.includes('v0.1.49'), 'index.js 头部必须标注 v0.1.49');
-        assert.ok(!indexContent.includes('v0.1.47'), 'index.js 严禁残留旧版本 v0.1.47 版本头');
+        assert.ok(indexContent.includes('v0.1.50'), 'index.js 头部必须标注 v0.1.50');
+        assert.ok(!indexContent.includes('v0.1.48'), 'index.js 严禁残留旧版本 v0.1.48 版本头');
 
         // 5. 各核心模块头部注释版本检查 (18 个核心模块 + 6 个 UI 子模块 = 24 个模块)
         const checkModules = [
@@ -3238,12 +3243,12 @@ Intermediate analysis details...
             const content = fs.readFileSync(filePath, 'utf8');
             const first10Lines = content.split('\n').slice(0, 10).join('\n');
             assert.ok(
-                first10Lines.includes('v0.1.49') || first10Lines.includes('0.1.49'),
-                `${relPath} 头部注释必须包含 0.1.49 版本标识`
+                first10Lines.includes('v0.1.50') || first10Lines.includes('0.1.50'),
+                `${relPath} 头部注释必须包含 0.1.50 版本标识`
             );
             assert.ok(
-                !first10Lines.includes('0.1.47') && !first10Lines.includes('v0.1.47'),
-                `${relPath} 头部注释严禁残留旧版本 0.1.47`
+                !first10Lines.includes('0.1.48') && !first10Lines.includes('v0.1.48'),
+                `${relPath} 头部注释严禁残留旧版本 0.1.48`
             );
         }
     });
@@ -7009,7 +7014,7 @@ Intermediate analysis details...
             // 5.1 验证全局对象自动挂载
             const api = getGlobalApi();
             assert.ok(api, 'getGlobalApi 必须返回实例');
-            assert.strictEqual(api.version, '0.1.49', 'SDK 版本必须严格为 0.1.49');
+            assert.strictEqual(api.version, '0.1.50', 'SDK 版本必须严格为 0.1.50');
             assert.strictEqual(globalThis.STPersistentMemoryAPI, api, '必须挂载至 globalThis.STPersistentMemoryAPI');
 
             // 5.2 状态与配置接口
@@ -8672,6 +8677,277 @@ Intermediate analysis details...
             const finalReloaded = loadCurrentState();
             assert.strictEqual(finalReloaded.last_sync_error, null, 'P2 闭环：重新加载后 last_sync_error 必须仍然为 null，旧错误绝不得复活');
             assert.strictEqual(finalReloaded.scene.location, '天霜要塞', '重新加载后现场状态保持最新');
+        } finally {
+            Object.assign(mockContext, origCtx);
+            clearStateCache();
+            loadCurrentState();
+        }
+    });
+
+    // ─────────────────────────────────────────────────────────────
+    // T143: ZIP 打包器极端容量防御与符号链接过滤测试 (P2 闭环)
+    // ─────────────────────────────────────────────────────────────
+    test('T143: ZIP 打包器极端容量防御与符号链接过滤测试 (P2 闭环)', () => {
+        // 1. 验证文件名长度超出 16 位上限 (65535 字节) 时主动拒绝抛错
+        assert.throws(() => {
+            const longName = 'x'.repeat(65536);
+            buildStandardZip([{ name: longName, isDir: false, data: Buffer.alloc(1) }]);
+        }, /超出经典 ZIP 16 位上限/, '文件名长度大于 0xFFFF 必须明确抛出描述性异常');
+
+        // 2. 验证条目总数达到或超出 65535 时主动拒绝抛错 (防 0xFFFF 哨兵值溢出)
+        assert.throws(() => {
+            const fakeEntries = new Array(MAX_CLASSIC_ZIP_ENTRIES).fill({ name: 'test.txt', isDir: false, data: Buffer.alloc(0) });
+            buildStandardZip(fakeEntries);
+        }, /达到或超出经典 ZIP 格式上限/, '条目总数达到 65535 时必须拒绝生成损坏归档');
+
+        // 3. 验证中央目录尺寸无提前截断防御 (非安全整数或 >= 4 GiB 主动拒绝)
+        assert.throws(() => {
+            const hugeData = { length: MAX_CLASSIC_ZIP_SIZE + 10 };
+            buildStandardZip([{ name: 'overflow.bin', isDir: false, data: hugeData }]);
+        }, /超出经典 ZIP 4 GiB 上限/, '超过 4 GiB 数据必须阻断');
+
+        // 4. 验证 scanEntries 针对符号链接安全跳过 (防目录逃逸)
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-symlink-test-'));
+        try {
+            const normalFile = path.join(tmpDir, 'normal.txt');
+            fs.writeFileSync(normalFile, 'hello', 'utf8');
+
+            const subDir = path.join(tmpDir, 'subdir');
+            fs.mkdirSync(subDir);
+            fs.writeFileSync(path.join(subDir, 'inner.txt'), 'world', 'utf8');
+
+            // 尝试创建符号链接或目录联接 (Junction 在 Windows 下无需管理员权限)
+            const linkPath = path.join(tmpDir, 'symlink_test');
+            let symlinkCreated = false;
+            try {
+                fs.symlinkSync(subDir, linkPath, 'junction');
+                symlinkCreated = true;
+            } catch (linkErr) {
+                try {
+                    fs.symlinkSync(normalFile, linkPath, 'file');
+                    symlinkCreated = true;
+                } catch {}
+            }
+
+            const scanned = scanEntries(tmpDir, 'test-root');
+            const scannedNames = scanned.map(e => e.name);
+
+            // 验证常规文件正常被扫描
+            assert.ok(scannedNames.includes('test-root/normal.txt'), '正常文件必须被扫描到');
+            assert.ok(scannedNames.includes('test-root/subdir/inner.txt'), '子目录正常文件必须被扫描到');
+
+            if (symlinkCreated) {
+                // 验证符号链接被明确跳过，不包含在扫描结果中
+                const hasLink = scannedNames.some(n => n.includes('symlink_test'));
+                assert.strictEqual(hasLink, false, '符号链接必须被 scanEntries 彻底跳过，杜绝外部越界引用');
+            }
+        } finally {
+            try {
+                fs.rmSync(tmpDir, { recursive: true, force: true });
+            } catch {}
+        }
+    });
+
+    // ─────────────────────────────────────────────────────────────
+    // T144: 宿主元数据与 localStorage 容灾同步自愈策略测试 (P1/P2 闭环)
+    // ─────────────────────────────────────────────────────────────
+    test('T144: 宿主元数据与 localStorage 容灾同步自愈策略测试 (P1/P2 闭环)', () => {
+        const origCtx = { ...mockContext };
+        const origLocalStorage = { ...mockLocalStorage };
+        const origSaveMetadata = mockContext.saveMetadata;
+        const origSetItem = global.localStorage.setItem;
+
+        try {
+            mockContext.chatId = 'chat_disaster_recovery';
+            clearStateCache();
+            mockLocalStorage = {};
+
+            // 1. 验证“宿主保存成功但本地备份失败”时的单侧降级可用性 (非双重故障不阻断)
+            global.localStorage.setItem = () => {
+                throw new Error('QuotaExceededError: 本地存储已满');
+            };
+
+            batchUpdate(() => {
+                addMemory({
+                    content: '关键记忆：降级容错测试条目',
+                    type: 'fact',
+                    scope: 'world'
+                });
+            });
+
+            const curr = getState();
+            assert.ok(curr.memories.some(m => m.content === '关键记忆：降级容错测试条目'), '宿主元数据成功时单侧本地故障绝不阻断正常业务');
+
+            // 恢复 localStorage 行为
+            global.localStorage.setItem = origSetItem;
+
+            // 2. 验证“宿主崩溃导致元数据陈旧，从 localStorage 备份自动自愈”
+            // 构造场景：localStorage 中保存了更新的 revision 10，而宿主元数据仅停留在 revision 3
+            const advancedState = {
+                version: 3,
+                state_revision: 10,
+                scene: { location: '自愈避难所', characters: ['角色A'] },
+                memories: [
+                    {
+                        id: 'mem-recovered-01',
+                        content: '在灾难发生前成功同步至本地存储的核心事实',
+                        type: 'fact',
+                        scope: 'world',
+                        status: 'active'
+                    }
+                ]
+            };
+            mockLocalStorage['ST_PM_STATE_BACKUP_chat_disaster_recovery'] = JSON.stringify(advancedState);
+
+            const staleHostMetadata = {
+                [MODULE_NAME]: {
+                    version: 3,
+                    state_revision: 3,
+                    scene: { location: '废弃旧据点', characters: [] },
+                    memories: []
+                }
+            };
+            mockContext.chatMetadata = staleHostMetadata;
+
+            clearStateCache();
+            const reloaded = loadCurrentState();
+
+            // 验证自愈生效
+            assert.strictEqual(reloaded.state_revision, 10, '系统必须自动识别并采纳更高修订号的本地容灾备份');
+            assert.strictEqual(reloaded.scene.location, '自愈避难所', '现场状态已从本地容灾备份成功自愈');
+            assert.strictEqual(reloaded.memories.length, 1, '记忆条目成功自愈');
+            assert.strictEqual(mockContext.chatMetadata[MODULE_NAME].state_revision, 10, '宿主元数据必须被同步修复更新');
+
+            // 3. 验证“宿主元数据完全缺失 (metadata 为 null) 时从本地备份恢复”
+            mockContext.chatMetadata = null;
+            clearStateCache();
+            const fromNullMeta = loadCurrentState();
+            assert.strictEqual(fromNullMeta.state_revision, 10, 'metadata 为 null 时应平滑恢复本地容灾备份');
+            assert.strictEqual(fromNullMeta.scene.location, '自愈避难所', '地点保持一致');
+        } finally {
+            Object.assign(mockContext, origCtx);
+            mockContext.saveMetadata = origSaveMetadata;
+            global.localStorage.setItem = origSetItem;
+            mockLocalStorage = origLocalStorage;
+            clearStateCache();
+            loadCurrentState();
+        }
+    });
+
+    // ─────────────────────────────────────────────────────────────
+    // T145: 事务执行与多会话切换隔离契约测试 (P1/P2 闭环)
+    // ─────────────────────────────────────────────────────────────
+    test('T145: 事务执行与多会话切换隔离契约测试 (P1/P2 闭环)', () => {
+        const origCtx = { ...mockContext };
+        try {
+            // 步骤 1: 会话 Alpha (每个独立会话在宿主中挂载专属 chatMetadata)
+            const alphaMetadata = {};
+            mockContext.chatId = 'chat_alpha_isolated';
+            mockContext.chatMetadata = alphaMetadata;
+            clearStateCache();
+            loadCurrentState();
+
+            batchUpdate(() => {
+                updateScene({ location: 'Alpha 秘境' });
+                addMemory({
+                    content: 'Alpha 专属机密事实',
+                    type: 'fact',
+                    scope: 'world'
+                });
+            });
+
+            const alphaState = getState();
+            assert.strictEqual(alphaState.scene.location, 'Alpha 秘境');
+            assert.strictEqual(alphaState.memories.length, 1);
+            assert.strictEqual(alphaState.memories[0].content, 'Alpha 专属机密事实');
+
+            // 步骤 2: 切换到会话 Beta (宿主载入 Beta 的独立 chatMetadata)
+            const betaMetadata = {};
+            mockContext.chatId = 'chat_beta_isolated';
+            mockContext.chatMetadata = betaMetadata;
+            // 切换会话后重新加载状态
+            const betaState = loadCurrentState();
+            assert.notStrictEqual(betaState.scene.location, 'Alpha 秘境', 'Beta 会话绝不得继承 Alpha 会话的现场地点');
+            assert.strictEqual(betaState.memories.length, 0, 'Beta 会话记忆列表必须初始干净');
+
+            batchUpdate(() => {
+                updateScene({ location: 'Beta 城堡' });
+                addMemory({
+                    content: 'Beta 专属机密事实',
+                    type: 'fact',
+                    scope: 'world'
+                });
+            });
+
+            const updatedBeta = getState();
+            assert.strictEqual(updatedBeta.scene.location, 'Beta 城堡');
+            assert.strictEqual(updatedBeta.memories.length, 1);
+            assert.strictEqual(updatedBeta.memories[0].content, 'Beta 专属机密事实');
+
+            // 步骤 3: 切回会话 Alpha (宿主恢复指向 Alpha 的专属 chatMetadata)
+            mockContext.chatId = 'chat_alpha_isolated';
+            mockContext.chatMetadata = alphaMetadata;
+            const restoredAlpha = getState();
+            assert.strictEqual(restoredAlpha.scene.location, 'Alpha 秘境', '切回 Alpha 会话时地点必须完整保持');
+            assert.strictEqual(restoredAlpha.memories.length, 1, '切回 Alpha 会话时记忆数量严格为 1');
+            assert.strictEqual(restoredAlpha.memories[0].content, 'Alpha 专属机密事实', '切回 Alpha 会话时记忆内容绝不被 Beta 污染');
+        } finally {
+            Object.assign(mockContext, origCtx);
+            clearStateCache();
+            loadCurrentState();
+        }
+    });
+
+    // ─────────────────────────────────────────────────────────────
+    // T146: 事务回滚时的状态变更监听器一致性与观察者契约测试 (P2 闭环)
+    // ─────────────────────────────────────────────────────────────
+    test('T146: 事务回滚时的状态变更监听器一致性与观察者契约测试 (P2 闭环)', () => {
+        const origCtx = { ...mockContext };
+        try {
+            mockContext.chatId = 'chat_observer_consistency';
+            mockContext.chatMetadata = {};
+            clearStateCache();
+            const initialState = loadCurrentState();
+            initialState.scene.location = '基准安全基地';
+            saveCurrentState();
+
+            const observedSnapshots = [];
+            const unsubscribe = onStateChange((state) => {
+                observedSnapshots.push({
+                    location: state.scene?.location,
+                    memCount: state.memories?.length || 0,
+                    revision: state.state_revision
+                });
+            });
+
+            try {
+                // 执行一笔内部异常的事务
+                assert.throws(() => {
+                    batchUpdate(() => {
+                        updateScene({ location: '污染禁区' });
+                        addMemory({
+                            content: '中途脏记忆条目',
+                            type: 'fact',
+                            scope: 'world'
+                        });
+                        throw new Error('模拟事务中途致命崩溃');
+                    });
+                }, /模拟事务中途致命崩溃/);
+
+                // 核心断言：
+                // 1. 当前状态必须已完全回滚至“基准安全基地”
+                const currentState = getState();
+                assert.strictEqual(currentState.scene.location, '基准安全基地', '事务回滚后当前状态必须恢复为基准地点');
+                assert.strictEqual(currentState.memories.length, 0, '事务回滚后脏记忆条目不得残留');
+
+                // 2. 观察者最后接收到的通知必须是回滚后的干净快照，绝不驻留“污染禁区”
+                assert.ok(observedSnapshots.length > 0, '回滚完成时必须触发 notifyChange 通知外部观察者');
+                const lastObservation = observedSnapshots[observedSnapshots.length - 1];
+                assert.strictEqual(lastObservation.location, '基准安全基地', '观察者最终状态必须是回滚后的干净基准');
+                assert.strictEqual(lastObservation.memCount, 0, '观察者最终记忆数必须是回滚后的 0');
+            } finally {
+                unsubscribe();
+            }
         } finally {
             Object.assign(mockContext, origCtx);
             clearStateCache();

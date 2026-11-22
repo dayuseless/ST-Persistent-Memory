@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory 跨平台规范化打包脚本 (pack-zip.mjs, v0.1.49)
+ * ST-Persistent-Memory 跨平台规范化打包脚本 (pack-zip.mjs, v0.1.50)
  * 
  * 核心设计目标：
  * 1. 采用原生 Node.js 内置模块 (zlib, fs, path, crypto) 实现纯正 PKWARE ZIP 规范打包器；
@@ -108,8 +108,9 @@ export function buildStandardZip(entries) {
     if (!Array.isArray(entries)) {
         throw new Error('[Pack 错误] entries 必须为数组');
     }
-    if (entries.length > MAX_CLASSIC_ZIP_ENTRIES) {
-        throw new Error(`[Pack 错误] 归档条目总数 (${entries.length}) 超出经典 ZIP 格式上限 (${MAX_CLASSIC_ZIP_ENTRIES})，拒绝生成损坏归档`);
+    // 经典 ZIP 中 0xFFFF (65535) 为保留哨兵值 (指示需要 ZIP64 EOCD)，因此有效条目数必须严格 < 65535
+    if (entries.length >= MAX_CLASSIC_ZIP_ENTRIES) {
+        throw new Error(`[Pack 错误] 归档条目总数 (${entries.length}) 达到或超出经典 ZIP 格式上限 (${MAX_CLASSIC_ZIP_ENTRIES})，拒绝生成损坏归档`);
     }
 
     const localHeaders = [];
@@ -123,23 +124,28 @@ export function buildStandardZip(entries) {
         const dataBuf = entry.data || Buffer.alloc(0);
         const isDir = Boolean(entry.isDir || normalizedName.endsWith('/'));
 
-        if (dataBuf.length > MAX_CLASSIC_ZIP_SIZE) {
+        // P2 边界修复：显式校验文件名 16 位长度上限 (0xFFFF / 65535 字节)，防底层静默溢出
+        if (nameBuf.length > 0xFFFF) {
+            throw new Error(`[Pack 错误] 文件名 "${normalizedName}" 字节长度 (${nameBuf.length}) 超出经典 ZIP 16 位上限 (65535 字节)`);
+        }
+
+        if (!Number.isSafeInteger(dataBuf.length) || dataBuf.length >= MAX_CLASSIC_ZIP_SIZE) {
             throw new Error(`[Pack 错误] 单文件 "${normalizedName}" 原始大小 (${dataBuf.length}) 超出经典 ZIP 4 GiB 上限`);
         }
 
         const compressedBuf = isDir ? Buffer.alloc(0) : zlib.deflateRawSync(dataBuf);
-        if (compressedBuf.length > MAX_CLASSIC_ZIP_SIZE) {
+        if (!Number.isSafeInteger(compressedBuf.length) || compressedBuf.length >= MAX_CLASSIC_ZIP_SIZE) {
             throw new Error(`[Pack 错误] 单文件 "${normalizedName}" 压缩后大小 (${compressedBuf.length}) 超出经典 ZIP 4 GiB 上限`);
         }
 
-        if (offset > MAX_CLASSIC_ZIP_SIZE) {
+        if (!Number.isSafeInteger(offset) || offset >= MAX_CLASSIC_ZIP_SIZE) {
             throw new Error(`[Pack 错误] 归档内部局部头偏移量 (${offset}) 超出经典 ZIP 4 GiB 上限`);
         }
 
         const crc = isDir ? 0 : calculateCrc32(dataBuf);
         const method = isDir ? 0 : 8; // 8 = Deflated, 0 = Stored
-        const size = dataBuf.length >>> 0;
-        const compSize = compressedBuf.length >>> 0;
+        const size = dataBuf.length;
+        const compSize = compressedBuf.length;
         const { dosDate, dosTime } = dateToDosDateTime(entry.mtime);
 
         // 1. Local File Header (30 字节)
@@ -178,23 +184,25 @@ export function buildStandardZip(entries) {
         // External file attributes (UNIX 权限: 目录 0755, 文件 0644)
         const extAttr = isDir ? ((0o040755 * 65536) >>> 0) : ((0o100644 * 65536) >>> 0);
         cd.writeUInt32LE(extAttr, 38);
-        cd.writeUInt32LE(offset >>> 0, 42); // Relative offset of local header
+        cd.writeUInt32LE(offset, 42); // Relative offset of local header (offset 严格 < MAX_CLASSIC_ZIP_SIZE)
 
         cdHeaders.push(cd, nameBuf);
 
         offset += lh.length + nameBuf.length + compressedBuf.length;
     }
 
-    const cdStart = offset >>> 0;
-    const cdSize = cdHeaders.reduce((sum, b) => sum + b.length, 0) >>> 0;
-    const count = entries.length;
-
-    if (offset > MAX_CLASSIC_ZIP_SIZE) {
-        throw new Error(`[Pack 错误] 中央目录起始偏移量 (${offset}) 超出经典 ZIP 4 GiB 上限`);
+    // P2 边界修复：移除提前 >>> 0 截断，严格进行安全整数与 4 GiB 哨兵值校验
+    const cdStart = offset;
+    if (!Number.isSafeInteger(cdStart) || cdStart >= MAX_CLASSIC_ZIP_SIZE) {
+        throw new Error(`[Pack 错误] 中央目录起始偏移量 (${cdStart}) 超出经典 ZIP 4 GiB 上限`);
     }
-    if (cdSize > MAX_CLASSIC_ZIP_SIZE) {
+
+    const cdSize = cdHeaders.reduce((sum, b) => sum + b.length, 0);
+    if (!Number.isSafeInteger(cdSize) || cdSize >= MAX_CLASSIC_ZIP_SIZE) {
         throw new Error(`[Pack 错误] 中央目录总大小 (${cdSize}) 超出经典 ZIP 4 GiB 上限`);
     }
+
+    const count = entries.length;
 
     // 3. End of Central Directory Record (22 字节)
     const eocd = Buffer.alloc(22);

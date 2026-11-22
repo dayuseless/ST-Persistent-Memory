@@ -1,5 +1,5 @@
 /**
- * 记忆状态管理器 (v0.1.49)
+ * 记忆状态管理器 (v0.1.50)
  * 严格落实 state_revision 状态修订号、L0 三态 PATCH 语义、真正原子回滚事务、统一ACL判定层介入、数据准入流水线、世界书升格溯源、知情集合隔离、世界书解耦、现场状态时光机解耦 (src/scene.js) 与数据迁移/导入导出解耦 (src/migration.js)
  */
 
@@ -374,15 +374,33 @@ export function saveSettingsImmediately() {
 }
 
 /**
- * 初始化或加载当前聊天的记忆状态 (支持 Schema 平滑迁移与本地容灾备份)
+ * 初始化或加载当前聊天的记忆状态 (支持 Schema 平滑迁移与本地容灾备份自愈)
  */
 export function loadCurrentState() {
     const c = getContext();
     const chatId = getCurrentChatId(c);
     const metadata = c?.chatMetadata ?? c?.chat_metadata;
 
+    // 容灾检查：检查 localStorage 备份中是否存在该会话的有效快照 (P1/P2 容灾自愈)
+    let localBackup = null;
+    if (typeof localStorage !== 'undefined' && chatId) {
+        try {
+            const raw = localStorage.getItem('ST_PM_STATE_BACKUP_' + chatId);
+            if (raw) {
+                localBackup = JSON.parse(raw);
+            }
+        } catch (e) {
+            console.warn(`[${MODULE_NAME}] 读取本地容灾备份失败:`, e);
+        }
+    }
+
     if (!metadata) {
-        stateCache = JSON.parse(JSON.stringify(DEFAULT_STATE));
+        if (localBackup && typeof localBackup === 'object' && localBackup.memories) {
+            console.log(`[${MODULE_NAME}] [容灾恢复] 宿主元数据不存在，从本地备份恢复会话 (${chatId}) 状态 (revision: ${localBackup.state_revision || 0})`);
+            stateCache = migrateLegacyState(localBackup, DEFAULT_STATE, c);
+        } else {
+            stateCache = JSON.parse(JSON.stringify(DEFAULT_STATE));
+        }
         stateCacheMap.set(chatId, stateCache);
         currentLoadedChatId = chatId;
         return stateCache;
@@ -390,6 +408,14 @@ export function loadCurrentState() {
 
     if (!metadata[MODULE_NAME]) {
         metadata[MODULE_NAME] = JSON.parse(JSON.stringify(DEFAULT_STATE));
+    } else if (localBackup && typeof localBackup === 'object') {
+        // 核心容灾策略：若宿主元数据存在且具有既有版本号，但其修订号明显落后于本地备份 (例如宿主发生写入异常或崩溃未及时保存)，以本地备份为准执行自愈
+        const hostRev = Number(metadata[MODULE_NAME]?.state_revision) || 0;
+        const localRev = Number(localBackup.state_revision) || 0;
+        if (hostRev > 0 && localRev > hostRev) {
+            console.log(`[${MODULE_NAME}] [容灾自愈] 本地备份版本 (rev:${localRev}) 高于宿主元数据 (rev:${hostRev})，自愈还原宿主元数据`);
+            metadata[MODULE_NAME] = JSON.parse(JSON.stringify(localBackup));
+        }
     }
 
     stateCache = migrateLegacyState(metadata[MODULE_NAME], DEFAULT_STATE, c);
