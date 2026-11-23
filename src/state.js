@@ -1,5 +1,5 @@
 /**
- * 记忆状态管理器 (v0.1.50)
+ * 记忆状态管理器 (v0.1.51)
  * 严格落实 state_revision 状态修订号、L0 三态 PATCH 语义、真正原子回滚事务、统一ACL判定层介入、数据准入流水线、世界书升格溯源、知情集合隔离、世界书解耦、现场状态时光机解耦 (src/scene.js) 与数据迁移/导入导出解耦 (src/migration.js)
  */
 
@@ -173,11 +173,18 @@ export function batchUpdate(fn) {
     const c = getContext();
     const activeChatId = getCurrentChatId(c);
     const metadata = c?.chatMetadata ?? c?.chat_metadata;
-    // 事务开始前保留完整内存状态快照 (深拷贝) 与宿主元数据快照
-    const snapshot = stateCache ? JSON.parse(JSON.stringify(stateCache)) : null;
-    const origHostMetadataEntry = (metadata && metadata[MODULE_NAME])
-        ? JSON.parse(JSON.stringify(metadata[MODULE_NAME]))
-        : (metadata ? metadata[MODULE_NAME] : undefined);
+
+    // 事务开始前完整保留内存状态指针、内容深拷贝、映射表条目与宿主元数据快照
+    const hadOrigStateCache = stateCache !== null;
+    const origStateCache = hadOrigStateCache ? JSON.parse(JSON.stringify(stateCache)) : null;
+    const origLoadedChatId = currentLoadedChatId;
+
+    const hadOrigMapEntry = stateCacheMap.has(activeChatId);
+    const origMapEntry = hadOrigMapEntry ? JSON.parse(JSON.stringify(stateCacheMap.get(activeChatId))) : null;
+
+    const hadOrigHostMetadata = Boolean(metadata && metadata[MODULE_NAME] !== undefined);
+    const origHostMetadataEntry = hadOrigHostMetadata ? JSON.parse(JSON.stringify(metadata[MODULE_NAME])) : undefined;
+
     try {
         const result = fn();
         // 仅在全部操作执行成功后才统一落盘
@@ -187,24 +194,33 @@ export function batchUpdate(fn) {
     } catch (err) {
         // 异常回滚内存状态，阻止脏数据持久化
         console.error(`[${MODULE_NAME}] [Transaction Rollback] 批量更新发生异常，执行状态完整回滚:`, err);
-        if (snapshot) {
-            stateCache = snapshot;
-            stateCacheMap.set(activeChatId, stateCache);
-            currentLoadedChatId = activeChatId;
+
+        // 1. 恢复当前内存状态指针与内容 (P1 闭环：冷启动/空缓存时彻底重置为 null，杜绝脏缓存驻留)
+        if (hadOrigStateCache) {
+            stateCache = origStateCache;
+        } else {
+            stateCache = null;
         }
-        // P1 修复：同步回滚宿主元数据引用与内容，确保之后无论通过内存还是通过 loadCurrentState() 重载均保持干净
+        currentLoadedChatId = origLoadedChatId;
+
+        // 2. 恢复会话缓存字典 stateCacheMap
+        if (hadOrigMapEntry) {
+            stateCacheMap.set(activeChatId, origMapEntry);
+        } else {
+            stateCacheMap.delete(activeChatId);
+        }
+
+        // 3. 恢复宿主元数据引用与内容
         if (metadata) {
-            if (origHostMetadataEntry !== undefined) {
+            if (hadOrigHostMetadata) {
                 metadata[MODULE_NAME] = JSON.parse(JSON.stringify(origHostMetadataEntry));
-            } else if (snapshot) {
-                metadata[MODULE_NAME] = JSON.parse(JSON.stringify(snapshot));
             } else {
                 delete metadata[MODULE_NAME];
             }
         }
-        if (snapshot) {
-            notifyChange();
-        }
+
+        // 4. 始终触发观察者通知，向外部广播回滚后的真实状态
+        notifyChange();
         throw err;
     } finally {
         isBatchUpdating = false;
@@ -374,14 +390,14 @@ export function saveSettingsImmediately() {
 }
 
 /**
- * 初始化或加载当前聊天的记忆状态 (支持 Schema 平滑迁移与本地容灾备份自愈)
+ * 初始化或加载当前聊天的记忆状态 (支持 5 级容灾恢复与本地备份自愈策略)
  */
 export function loadCurrentState() {
     const c = getContext();
     const chatId = getCurrentChatId(c);
     const metadata = c?.chatMetadata ?? c?.chat_metadata;
 
-    // 容灾检查：检查 localStorage 备份中是否存在该会话的有效快照 (P1/P2 容灾自愈)
+    // 读取本地容灾备份
     let localBackup = null;
     if (typeof localStorage !== 'undefined' && chatId) {
         try {
@@ -394,9 +410,22 @@ export function loadCurrentState() {
         }
     }
 
+    const localRev = Number(localBackup?.state_revision) || 0;
+    const hasValidLocalBackup = Boolean(
+        localBackup &&
+        typeof localBackup === 'object' &&
+        (localRev > 0 || (Array.isArray(localBackup.memories) && localBackup.memories.length > 0))
+    );
+
+    // ─────────────────────────────────────────────────────────────
+    // 5 级容灾恢复与数据一致性自愈判定策略 (P2 闭环)
+    // ─────────────────────────────────────────────────────────────
+
+    // 第 1 级：宿主元数据对象完全缺失 (!metadata)
+    // 场景：宿主环境尚未挂载元数据，或宿主会话对象处于未连接状态
     if (!metadata) {
-        if (localBackup && typeof localBackup === 'object' && localBackup.memories) {
-            console.log(`[${MODULE_NAME}] [容灾恢复] 宿主元数据不存在，从本地备份恢复会话 (${chatId}) 状态 (revision: ${localBackup.state_revision || 0})`);
+        if (hasValidLocalBackup) {
+            console.log(`[${MODULE_NAME}] [容灾恢复 L1] 宿主元数据对象缺失，从本地备份恢复会话 (${chatId}) 状态 (rev: ${localRev})`);
             stateCache = migrateLegacyState(localBackup, DEFAULT_STATE, c);
         } else {
             stateCache = JSON.parse(JSON.stringify(DEFAULT_STATE));
@@ -406,17 +435,34 @@ export function loadCurrentState() {
         return stateCache;
     }
 
-    if (!metadata[MODULE_NAME]) {
-        metadata[MODULE_NAME] = JSON.parse(JSON.stringify(DEFAULT_STATE));
-    } else if (localBackup && typeof localBackup === 'object') {
-        // 核心容灾策略：若宿主元数据存在且具有既有版本号，但其修订号明显落后于本地备份 (例如宿主发生写入异常或崩溃未及时保存)，以本地备份为准执行自愈
-        const hostRev = Number(metadata[MODULE_NAME]?.state_revision) || 0;
-        const localRev = Number(localBackup.state_revision) || 0;
-        if (hostRev > 0 && localRev > hostRev) {
-            console.log(`[${MODULE_NAME}] [容灾自愈] 本地备份版本 (rev:${localRev}) 高于宿主元数据 (rev:${hostRev})，自愈还原宿主元数据`);
+    const hostEntry = metadata[MODULE_NAME];
+
+    // 第 2 级：宿主元数据对象存在，但插件状态条目缺失 (!hostEntry)
+    // 场景：宿主异常重启导致插件数据丢失，或宿主清理了扩展条目；若本地有既往有效提交历史，执行自愈还原
+    if (!hostEntry) {
+        if (hasValidLocalBackup && localRev > 0) {
+            console.log(`[${MODULE_NAME}] [容灾自愈 L2] 宿主元数据缺失插件条目，从本地备份自动还原会话 (${chatId}) 状态 (rev: ${localRev})`);
+            metadata[MODULE_NAME] = JSON.parse(JSON.stringify(localBackup));
+        } else {
+            metadata[MODULE_NAME] = JSON.parse(JSON.stringify(DEFAULT_STATE));
+        }
+    }
+    // 第 3 级：插件条目存在，但 revision 缺失或非法 (hostRev <= 0)
+    // 场景：旧版无 revision 数据或写入畸形；若本地备份有有效正向 revision，采纳本地备份自愈
+    else if (!hostEntry.state_revision || Number(hostEntry.state_revision) <= 0) {
+        if (hasValidLocalBackup && localRev > 0) {
+            console.log(`[${MODULE_NAME}] [容灾自愈 L3] 宿主元数据条目缺少有效修订号，采纳本地备份自愈 (rev: ${localRev})`);
             metadata[MODULE_NAME] = JSON.parse(JSON.stringify(localBackup));
         }
     }
+    // 第 4 级：插件条目存在且有修订号，但落后于本地备份 (localRev > hostRev)
+    // 场景：宿主发生写入异常、回滚或崩溃后从旧存档重启，本地备份保持较新进度
+    else if (hasValidLocalBackup && localRev > Number(hostEntry.state_revision)) {
+        console.log(`[${MODULE_NAME}] [容灾自愈 L4] 本地备份版本 (rev:${localRev}) 高于宿主元数据 (rev:${hostEntry.state_revision})，自愈还原宿主元数据`);
+        metadata[MODULE_NAME] = JSON.parse(JSON.stringify(localBackup));
+    }
+    // 第 5 级：双方 revision 相同，或宿主修订号领先 (hostRev >= localRev)
+    // 宿主元数据为权威源，保持宿主数据
 
     stateCache = migrateLegacyState(metadata[MODULE_NAME], DEFAULT_STATE, c);
     stateCacheMap.set(chatId, stateCache);

@@ -326,6 +326,7 @@ import {
 import {
     calculateCrc32,
     buildStandardZip,
+    calculateZipLayout,
     scanEntries,
     MAX_CLASSIC_ZIP_ENTRIES,
     MAX_CLASSIC_ZIP_SIZE
@@ -1858,33 +1859,42 @@ async function runTests() {
     // T43: 伴随标签同步提取幂等性测试 (保证重复执行不产生重复记忆)
     // ─────────────────────────────────────────────────────────────
     test('T43: 伴生标签同步提取幂等性测试 (extractAndApplySyncTag 在重复输入时不产生脏数据)', () => {
-        mockContext.chatMetadata = {};
-        loadCurrentState();
-        mockContext.chat = [
-            { is_user: true, mes: '我们在临街茶楼碰头。' },
-            { is_user: false, mes: '好的。' }
-        ];
+        const origCtx = { ...mockContext };
+        try {
+            mockContext.chatId = 'chat_t43_idempotent';
+            mockContext.chatMetadata = {};
+            clearStateCache();
+            loadCurrentState();
+            mockContext.chat = [
+                { is_user: true, mes: '我们在临街茶楼碰头。' },
+                { is_user: false, mes: '好的。' }
+            ];
 
-        const tagText = '好的。\n<!--PERSISTENT_MEMORY\n{\n  "scene": { "location": "临街茶楼" },\n  "new_memories": [{ "content": "双方在临街茶楼碰头", "type": "fact", "scope": "world" }]\n}\n-->';
+            const tagText = '好的。\n<!--PERSISTENT_MEMORY\n{\n  "scene": { "location": "临街茶楼" },\n  "new_memories": [{ "content": "双方在临街茶楼碰头", "type": "fact", "scope": "world" }]\n}\n-->';
 
-        // 第一次提取
-        const cleaned1 = extractAndApplySyncTag(tagText);
-        assert.strictEqual(cleaned1, '好的。', '伴生标签应被剥离');
-        const state1 = getState();
-        assert.strictEqual(state1.scene.location, '临街茶楼');
-        assert.strictEqual(state1.memories.length, 1);
+            // 第一次提取
+            const cleaned1 = extractAndApplySyncTag(tagText);
+            assert.strictEqual(cleaned1, '好的。', '伴生标签应被剥离');
+            const state1 = getState();
+            assert.strictEqual(state1.scene.location, '临街茶楼');
+            assert.strictEqual(state1.memories.length, 1);
 
-        // 第二次在已清洗的文本上执行（模拟 MESSAGE_RECEIVED 与 CHARACTER_MESSAGE_RENDERED 重复触发）
-        const cleaned2 = extractAndApplySyncTag(cleaned1);
-        assert.strictEqual(cleaned2, '好的。');
-        const state2 = getState();
-        assert.strictEqual(state2.memories.length, 1, '已清洗文本不应触发额外记忆');
+            // 第二次在已清洗的文本上执行（模拟 MESSAGE_RECEIVED 与 CHARACTER_MESSAGE_RENDERED 重复触发）
+            const cleaned2 = extractAndApplySyncTag(cleaned1);
+            assert.strictEqual(cleaned2, '好的。');
+            const state2 = getState();
+            assert.strictEqual(state2.memories.length, 1, '已清洗文本不应触发额外记忆');
 
-        // 再次传入带相同标签的文本（模拟消息重复接收），相似度融合去重保护
-        const cleaned3 = extractAndApplySyncTag(tagText);
-        assert.strictEqual(cleaned3, '好的。');
-        const state3 = getState();
-        assert.strictEqual(state3.memories.length, 1, '相同记忆内容应被相似度去重融合，记忆总数保持 1 条');
+            // 再次传入带相同标签的文本（模拟消息重复接收），相似度融合去重保护
+            const cleaned3 = extractAndApplySyncTag(tagText);
+            assert.strictEqual(cleaned3, '好的。');
+            const state3 = getState();
+            assert.strictEqual(state3.memories.length, 1, '相同记忆内容应被相似度去重融合，记忆总数保持 1 条');
+        } finally {
+            Object.assign(mockContext, origCtx);
+            clearStateCache();
+            loadCurrentState();
+        }
     });
 
     // ──────────────────────────────────────────────────────────
@@ -1953,52 +1963,61 @@ async function runTests() {
     // T46: 记忆长周期衰减与超时沉睡巡检引擎 (Inactivity Dormancy Engine)
     // ──────────────────────────────────────────────────────────
     test('T46: 连续多轮未命中的记忆自动转入沉睡休眠 (ARCHIVED)，常驻项 (PINNED) 豁免', () => {
-        mockContext.chatMetadata = {};
-        loadCurrentState();
+        const origCtx = { ...mockContext };
+        try {
+            mockContext.chatId = 'chat_t46_dormancy';
+            mockContext.chatMetadata = {};
+            clearStateCache();
+            loadCurrentState();
 
-        // 添加 3 条记忆：
-        // 1. 第 5 楼创建的琐碎记忆 (最后活跃第 5 楼)
-        const mem1 = addMemory({
-            content: '李四在集市买了一匹黑马',
-            type: MEMORY_TYPES.FACT,
-            scope: MEMORY_SCOPE.WORLD,
-            floor: 5
-        });
-        // 2. 第 5 楼创建但设为 PINNED 的核心记忆
-        const mem2 = addMemory({
-            content: '两家曾在三十年前订下血契',
-            type: MEMORY_TYPES.FACT,
-            scope: MEMORY_SCOPE.WORLD,
-            floor: 5,
-            status: MEMORY_STATUS.PINNED
-        });
-        // 3. 第 28 楼创建的新记忆
-        const mem3 = addMemory({
-            content: '队伍刚刚抵达玉门关城楼',
-            type: MEMORY_TYPES.FACT,
-            scope: MEMORY_SCOPE.WORLD,
-            floor: 28
-        });
+            // 添加 3 条记忆：
+            // 1. 第 5 楼创建的琐碎记忆 (最后活跃第 5 楼)
+            const mem1 = addMemory({
+                content: '李四在集市买了一匹黑马',
+                type: MEMORY_TYPES.FACT,
+                scope: MEMORY_SCOPE.WORLD,
+                floor: 5
+            });
+            // 2. 第 5 楼创建但设为 PINNED 的核心记忆
+            const mem2 = addMemory({
+                content: '两家曾在三十年前订下血契',
+                type: MEMORY_TYPES.FACT,
+                scope: MEMORY_SCOPE.WORLD,
+                floor: 5,
+                status: MEMORY_STATUS.PINNED
+            });
+            // 3. 第 28 楼创建的新记忆
+            const mem3 = addMemory({
+                content: '队伍刚刚抵达玉门关城楼',
+                type: MEMORY_TYPES.FACT,
+                scope: MEMORY_SCOPE.WORLD,
+                floor: 28
+            });
 
-        assert.strictEqual(mem1.status, MEMORY_STATUS.TRIGGERED);
-        assert.strictEqual(mem2.status, MEMORY_STATUS.PINNED);
-        assert.strictEqual(mem3.status, MEMORY_STATUS.TRIGGERED);
+            assert.strictEqual(mem1.status, MEMORY_STATUS.TRIGGERED);
+            assert.strictEqual(mem2.status, MEMORY_STATUS.PINNED);
+            assert.strictEqual(mem3.status, MEMORY_STATUS.TRIGGERED);
 
-        // 当前对话推进至第 30 楼，执行沉睡衰减巡检 (默认 autoSleepTurns = 20)
-        // mem1: 30 - 5 = 25 >= 20 轮，应当沉睡！
-        // mem2: PINNED，常驻免除沉睡！
-        // mem3: 30 - 28 = 2 < 20 轮，仍然保持激活活跃！
-        const res = applyInactivitySleep(30, { autoSleepEnabled: true, autoSleepTurns: 20 });
-        assert.strictEqual(res.sleptCount, 1, '应有 1 条记忆进入沉睡');
+            // 当前对话推进至第 30 楼，执行沉睡衰减巡检 (默认 autoSleepTurns = 20)
+            // mem1: 30 - 5 = 25 >= 20 轮，应当沉睡！
+            // mem2: PINNED，常驻免除沉睡！
+            // mem3: 30 - 28 = 2 < 20 轮，仍然保持激活活跃！
+            const res = applyInactivitySleep(30, { autoSleepEnabled: true, autoSleepTurns: 20 });
+            assert.strictEqual(res.sleptCount, 1, '应有 1 条记忆进入沉睡');
 
-        const state = getState();
-        const updated1 = state.memories.find(m => m.id === mem1.id);
-        const updated2 = state.memories.find(m => m.id === mem2.id);
-        const updated3 = state.memories.find(m => m.id === mem3.id);
+            const state = getState();
+            const updated1 = state.memories.find(m => m.id === mem1.id);
+            const updated2 = state.memories.find(m => m.id === mem2.id);
+            const updated3 = state.memories.find(m => m.id === mem3.id);
 
-        assert.strictEqual(updated1.status, MEMORY_STATUS.ARCHIVED, '超期未激活记忆应自动转入 ARCHIVED 沉睡');
-        assert.strictEqual(updated2.status, MEMORY_STATUS.PINNED, '常驻置顶记忆绝不自动沉睡');
-        assert.strictEqual(updated3.status, MEMORY_STATUS.TRIGGERED, '近期活跃记忆保持 TRIGGERED 状态');
+            assert.strictEqual(updated1.status, MEMORY_STATUS.ARCHIVED, '超期未激活记忆应自动转入 ARCHIVED 沉睡');
+            assert.strictEqual(updated2.status, MEMORY_STATUS.PINNED, '常驻置顶记忆绝不自动沉睡');
+            assert.strictEqual(updated3.status, MEMORY_STATUS.TRIGGERED, '近期活跃记忆保持 TRIGGERED 状态');
+        } finally {
+            Object.assign(mockContext, origCtx);
+            clearStateCache();
+            loadCurrentState();
+        }
     });
 
     // ──────────────────────────────────────────────────────────
@@ -2109,42 +2128,51 @@ async function runTests() {
 
     // T51: 宏观归并与导入记忆楼层完整性测试 (BUG-02)
     await testAsync('T51: 宏观归并新记忆与 importMemoryData 完备保留活跃楼层，避免被下一轮秒沉睡', async () => {
-        mockContext.chatMetadata = {};
-        loadCurrentState();
+        const origCtx = { ...mockContext };
+        try {
+            mockContext.chatId = 'chat_t51_consolidation';
+            mockContext.chatMetadata = {};
+            clearStateCache();
+            loadCurrentState();
 
-        // 模拟当前对话进展到第 30 轮
-        mockContext.chat = new Array(60).fill(null).map((_, i) => ({
-            is_user: i % 2 === 0,
-            mes: `消息 ${i}`
-        }));
+            // 模拟当前对话进展到第 30 轮
+            mockContext.chat = new Array(60).fill(null).map((_, i) => ({
+                is_user: i % 2 === 0,
+                mes: `消息 ${i}`
+            }));
 
-        // 添加两条细节记忆准备归并
-        const m1 = addMemory({ content: '双方在城西茶楼碰面交谈', type: 'fact', scope: 'world', floor: 10 });
-        const m2 = addMemory({ content: '双方商定次日去往黑风寨', type: 'fact', scope: 'world', floor: 12 });
+            // 添加两条细节记忆准备归并
+            const m1 = addMemory({ content: '双方在城西茶楼碰面交谈', type: 'fact', scope: 'world', floor: 10 });
+            const m2 = addMemory({ content: '双方商定次日去往黑风寨', type: 'fact', scope: 'world', floor: 12 });
 
-        // 模拟宏观归并
-        mockContext.generateRaw = async () => JSON.stringify({
-            consolidated: [{
-                content: '双方在茶楼达成前往黑风寨的同盟',
-                type: 'fact',
-                scope: 'world',
-                supersedes: [m1.id, m2.id]
-            }]
-        });
+            // 模拟宏观归并
+            mockContext.generateRaw = async () => JSON.stringify({
+                consolidated: [{
+                    content: '双方在茶楼达成前往黑风寨的同盟',
+                    type: 'fact',
+                    scope: 'world',
+                    supersedes: [m1.id, m2.id]
+                }]
+            });
 
-        const res = await triggerMemoryConsolidation(true);
-        assert.ok(res.success, '归并应成功');
+            const res = await triggerMemoryConsolidation(true);
+            assert.ok(res.success, '归并应成功');
 
-        const state = getState();
-        const consolidatedMem = state.memories.find(m => m.content.includes('达成前往黑风寨的同盟'));
-        assert.ok(consolidatedMem, '归并新记忆应已入库');
-        assert.strictEqual(consolidatedMem.floor, 30, '归并记忆的创建楼层应同步为当前对话轮次 (30)');
-        assert.strictEqual(consolidatedMem.last_activated_floor, 30, '最后活跃楼层应为 30');
+            const state = getState();
+            const consolidatedMem = state.memories.find(m => m.content.includes('达成前往黑风寨的同盟'));
+            assert.ok(consolidatedMem, '归并新记忆应已入库');
+            assert.strictEqual(consolidatedMem.floor, 30, '归并记忆的创建楼层应同步为当前对话轮次 (30)');
+            assert.strictEqual(consolidatedMem.last_activated_floor, 30, '最后活跃楼层应为 30');
 
-        // 执行沉睡检测 (第 31 轮)
-        const sleepRes = applyInactivitySleep(31);
-        assert.strictEqual(sleepRes.sleptCount, 0, '归并刚生成的记忆绝对不应被误判休眠');
-        assert.strictEqual(consolidatedMem.status, MEMORY_STATUS.TRIGGERED, '归并记忆仍应保持活跃状态');
+            // 执行沉睡检测 (第 31 轮)
+            const sleepRes = applyInactivitySleep(31);
+            assert.strictEqual(sleepRes.sleptCount, 0, '归并刚生成的记忆绝对不应被误判休眠');
+            assert.strictEqual(consolidatedMem.status, MEMORY_STATUS.TRIGGERED, '归并记忆仍应保持活跃状态');
+        } finally {
+            Object.assign(mockContext, origCtx);
+            clearStateCache();
+            loadCurrentState();
+        }
     });
 
     // T52: importMemoryData 保留 last_activated_floor
@@ -2261,59 +2289,68 @@ async function runTests() {
     // T55: 现场快照时光机历史栈入栈、去重、一键回滚与指定历史版本恢复 (P1 核心)
     // ─────────────────────────────────────────────────────────────
     test('T55: 现场快照时光机历史栈入栈、去重、一键回滚与指定历史版本恢复', () => {
-        mockContext.chatMetadata = {
-            [MODULE_NAME]: JSON.parse(JSON.stringify(DEFAULT_STATE))
-        };
-        loadCurrentState();
+        const origCtx = { ...mockContext };
+        try {
+            mockContext.chatId = 'chat_t55_history';
+            mockContext.chatMetadata = {
+                [MODULE_NAME]: JSON.parse(JSON.stringify(DEFAULT_STATE))
+            };
+            clearStateCache();
+            loadCurrentState();
 
-        const s = getState();
-        // 初始快照
-        updateScene({
-            location: '清幽竹林',
-            time: '清晨',
-            action: '两人漫步在竹林小径上'
-        }, '初始设定');
+            const s = getState();
+            // 初始快照
+            updateScene({
+                location: '清幽竹林',
+                time: '清晨',
+                action: '两人漫步在竹林小径上'
+            }, '初始设定');
 
-        assert.strictEqual(s.scene.location, '清幽竹林');
-        assert.strictEqual(s.scene_history.length, 0, '初始第一次快照尚未发生变更，历史栈为空');
+            assert.strictEqual(s.scene.location, '清幽竹林');
+            assert.strictEqual(s.scene_history.length, 0, '初始第一次快照尚未发生变更，历史栈为空');
 
-        // 第二次快照变更（触发第一次历史入栈）
-        updateScene({
-            location: '荒废破庙',
-            time: '午后阴雨',
-            action: '两人推开破庙大门躲雨'
-        }, '手动保存');
+            // 第二次快照变更（触发第一次历史入栈）
+            updateScene({
+                location: '荒废破庙',
+                time: '午后阴雨',
+                action: '两人推开破庙大门躲雨'
+            }, '手动保存');
 
-        assert.strictEqual(s.scene.location, '荒废破庙');
-        assert.strictEqual(s.scene_history.length, 1, '发生实质变更后，先前的快照应入栈历史');
-        assert.strictEqual(s.scene_history[0].scene.location, '清幽竹林');
+            assert.strictEqual(s.scene.location, '荒废破庙');
+            assert.strictEqual(s.scene_history.length, 1, '发生实质变更后，先前的快照应入栈历史');
+            assert.strictEqual(s.scene_history[0].scene.location, '清幽竹林');
 
-        // 重复相同内容，不应入栈
-        updateScene({
-            location: '荒废破庙',
-            time: '午后阴雨',
-            action: '两人推开破庙大门躲雨'
-        }, '重复保存');
-        assert.strictEqual(s.scene_history.length, 1, '无实质变更的更新绝不重复入栈历史栈');
+            // 重复相同内容，不应入栈
+            updateScene({
+                location: '荒废破庙',
+                time: '午后阴雨',
+                action: '两人推开破庙大门躲雨'
+            }, '重复保存');
+            assert.strictEqual(s.scene_history.length, 1, '无实质变更的更新绝不重复入栈历史栈');
 
-        // 第三次变更（模拟模型提炼）
-        updateScene({
-            action: '在佛像后发现了刻着文字的暗格'
-        }, '模型提炼');
-        assert.strictEqual(s.scene.action, '在佛像后发现了刻着文字的暗格');
-        assert.strictEqual(s.scene_history.length, 2);
-        assert.strictEqual(s.scene_history[1].scene.action, '两人推开破庙大门躲雨');
+            // 第三次变更（模拟模型提炼）
+            updateScene({
+                action: '在佛像后发现了刻着文字的暗格'
+            }, '模型提炼');
+            assert.strictEqual(s.scene.action, '在佛像后发现了刻着文字的暗格');
+            assert.strictEqual(s.scene_history.length, 2);
+            assert.strictEqual(s.scene_history[1].scene.action, '两人推开破庙大门躲雨');
 
-        // 执行一键撤销回滚 (Rollback)
-        const rollRes = rollbackScene();
-        assert.ok(rollRes.success, '回滚应成功');
-        assert.strictEqual(s.scene.action, '两人推开破庙大门躲雨', '回滚后动作应恢复为上一版本');
-        assert.strictEqual(s.scene_history.length, 1, '回滚后历史栈顶应被弹出');
+            // 执行一键撤销回滚 (Rollback)
+            const rollRes = rollbackScene();
+            assert.ok(rollRes.success, '回滚应成功');
+            assert.strictEqual(s.scene.action, '两人推开破庙大门躲雨', '回滚后动作应恢复为上一版本');
+            assert.strictEqual(s.scene_history.length, 1, '回滚后历史栈顶应被弹出');
 
-        // 测试指定版本恢复 (Restore)
-        const restRes = restoreSceneSnapshot(0);
-        assert.ok(restRes.success, '恢复指定索引应成功');
-        assert.strictEqual(s.scene.location, '清幽竹林', '应成功恢复为最初的竹林快照');
+            // 测试指定版本恢复 (Restore)
+            const restRes = restoreSceneSnapshot(0);
+            assert.ok(restRes.success, '恢复指定索引应成功');
+            assert.strictEqual(s.scene.location, '清幽竹林', '应成功恢复为最初的竹林快照');
+        } finally {
+            Object.assign(mockContext, origCtx);
+            clearStateCache();
+            loadCurrentState();
+        }
     });
 
     // ─────────────────────────────────────────────────────────────
@@ -3185,30 +3222,30 @@ Intermediate analysis details...
     });
 
     // ─────────────────────────────────────────────────────────────
-    // T71: 全工程版本标识严格一致性核验 (0.1.50)
+    // T71: 全工程版本标识严格一致性核验 (0.1.51)
     // ─────────────────────────────────────────────────────────────
-    test('T71: 全工程版本标识严格一致性核验 (manifest, config, package, index 与各模块头部统一为 0.1.50)', () => {
+    test('T71: 全工程版本标识严格一致性核验 (manifest, config, package, index 与各模块头部统一为 0.1.51)', () => {
         const currentFile = fileURLToPath(import.meta.url);
         const rootDir = path.resolve(path.dirname(currentFile), '../');
 
         // 1. manifest.json
         const manifestPath = path.join(rootDir, 'manifest.json');
         const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        assert.strictEqual(manifest.version, '0.1.50', 'manifest.json 版本号应为 0.1.50');
+        assert.strictEqual(manifest.version, '0.1.51', 'manifest.json 版本号应为 0.1.51');
 
         // 2. src/config.js
-        assert.strictEqual(EXTENSION_VERSION, '0.1.50', 'config.js EXTENSION_VERSION 应为 0.1.50');
+        assert.strictEqual(EXTENSION_VERSION, '0.1.51', 'config.js EXTENSION_VERSION 应为 0.1.51');
 
         // 3. package.json
         const pkgPath = path.join(rootDir, 'package.json');
         const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-        assert.strictEqual(pkg.version, '0.1.50', 'package.json 版本号应为 0.1.50');
+        assert.strictEqual(pkg.version, '0.1.51', 'package.json 版本号应为 0.1.51');
 
         // 4. index.js
         const indexPath = path.join(rootDir, 'index.js');
         const indexContent = fs.readFileSync(indexPath, 'utf8');
-        assert.ok(indexContent.includes('v0.1.50'), 'index.js 头部必须标注 v0.1.50');
-        assert.ok(!indexContent.includes('v0.1.48'), 'index.js 严禁残留旧版本 v0.1.48 版本头');
+        assert.ok(indexContent.includes('v0.1.51'), 'index.js 头部必须标注 v0.1.51');
+        assert.ok(!indexContent.includes('v0.1.49'), 'index.js 严禁残留旧版本 v0.1.49 版本头');
 
         // 5. 各核心模块头部注释版本检查 (18 个核心模块 + 6 个 UI 子模块 = 24 个模块)
         const checkModules = [
@@ -3243,12 +3280,12 @@ Intermediate analysis details...
             const content = fs.readFileSync(filePath, 'utf8');
             const first10Lines = content.split('\n').slice(0, 10).join('\n');
             assert.ok(
-                first10Lines.includes('v0.1.50') || first10Lines.includes('0.1.50'),
-                `${relPath} 头部注释必须包含 0.1.50 版本标识`
+                first10Lines.includes('v0.1.51') || first10Lines.includes('0.1.51'),
+                `${relPath} 头部注释必须包含 0.1.51 版本标识`
             );
             assert.ok(
-                !first10Lines.includes('0.1.48') && !first10Lines.includes('v0.1.48'),
-                `${relPath} 头部注释严禁残留旧版本 0.1.48`
+                !first10Lines.includes('0.1.49') && !first10Lines.includes('v0.1.49'),
+                `${relPath} 头部注释严禁残留旧版本 0.1.49`
             );
         }
     });
@@ -3896,27 +3933,37 @@ Intermediate analysis details...
     // T88: 动态记忆差量写回与升格边界测试 (src/lorebook.js)
     // ─────────────────────────────────────────────────────────────
     await testAsync('T88: 动态记忆差量写回与升格边界单元测试 (syncMemoryDeltaToWorldInfo & promoteMemoryToWorldInfo)', async () => {
-        // 1. syncMemoryDeltaToWorldInfo 边界异常测试
-        const resNonExist = await lbSyncDelta('non_existent_id');
-        assert.strictEqual(resNonExist.success, false);
-        assert.strictEqual(resNonExist.reason, '指定的记忆条目不存在');
+        const origCtx = { ...mockContext };
+        try {
+            mockContext.chatId = 'chat_t88_lorebook';
+            mockContext.chatMetadata = {
+                [MODULE_NAME]: {
+                    version: 3,
+                    memories: [{ id: 'mem_no_lb', content: '未绑定世界书的普通记忆', scope: MEMORY_SCOPE.WORLD }]
+                }
+            };
+            clearStateCache();
+            loadCurrentState();
 
-        // 2. 无关联条目时的防御
-        mockContext.chatMetadata = {
-            [MODULE_NAME]: {
-                version: 3,
-                memories: [{ id: 'mem_no_lb', content: '未绑定世界书的普通记忆', scope: MEMORY_SCOPE.WORLD }]
-            }
-        };
-        loadCurrentState();
-        const resUnlinked = await lbSyncDelta('mem_no_lb');
-        assert.strictEqual(resUnlinked.success, false);
-        assert.strictEqual(resUnlinked.reason, '该记忆未关联任何世界书条目');
+            // 1. syncMemoryDeltaToWorldInfo 边界异常测试
+            const resNonExist = await lbSyncDelta('non_existent_id');
+            assert.strictEqual(resNonExist.success, false);
+            assert.strictEqual(resNonExist.reason, '指定的记忆条目不存在');
 
-        // 3. promoteMemoryToWorldInfo 不存在记忆边界
-        const resPromoNonExist = await lbPromote('non_existent_id_2');
-        assert.strictEqual(resPromoNonExist.success, false);
-        assert.strictEqual(resPromoNonExist.reason, '指定的记忆条目不存在');
+            // 2. 无关联条目时的防御
+            const resUnlinked = await lbSyncDelta('mem_no_lb');
+            assert.strictEqual(resUnlinked.success, false);
+            assert.strictEqual(resUnlinked.reason, '该记忆未关联任何世界书条目');
+
+            // 3. promoteMemoryToWorldInfo 不存在记忆边界
+            const resPromoNonExist = await lbPromote('non_existent_id_2');
+            assert.strictEqual(resPromoNonExist.success, false);
+            assert.strictEqual(resPromoNonExist.reason, '指定的记忆条目不存在');
+        } finally {
+            Object.assign(mockContext, origCtx);
+            clearStateCache();
+            loadCurrentState();
+        }
     });
 
     // ─────────────────────────────────────────────────────────────
@@ -3941,32 +3988,41 @@ Intermediate analysis details...
     // T90: 场景状态管理解耦与同源重导出一致性测试
     // ─────────────────────────────────────────────────────────────
     test('T90: 场景状态管理解耦与同源重导出一致性测试 (src/scene.js ↔ src/state.js 同源性契约)', () => {
-        // 1. 验证 state.js 重导出的场景时光机方法与 scene.js 物理同源
-        assert.strictEqual(pushSceneSnapshot, scnPushSnapshot, 'pushSceneSnapshot 重导出必须物理同源');
-        assert.strictEqual(rollbackScene, scnRollback, 'rollbackScene 重导出必须物理同源');
-        assert.strictEqual(restoreSceneSnapshot, scnRestoreSnapshot, 'restoreSceneSnapshot 重导出必须物理同源');
-        assert.strictEqual(getSceneHistory, scnGetHistory, 'getSceneHistory 重导出必须物理同源');
-        assert.strictEqual(updateScene, scnUpdateScene, 'updateScene 重导出必须物理同源');
+        const origCtx = { ...mockContext };
+        try {
+            mockContext.chatId = 'chat_t90_scene';
+            mockContext.chatMetadata = { [MODULE_NAME]: { version: 3, scene: { location: '神策军大营', time: '黄昏', action: '点兵' } } };
+            clearStateCache();
+            loadCurrentState();
 
-        // 2. 验证三态 PATCH 语义
-        mockContext.chatMetadata = { [MODULE_NAME]: { version: 3, scene: { location: '神策军大营', time: '黄昏', action: '点兵' } } };
-        loadCurrentState();
+            // 1. 验证 state.js 重导出的场景时光机方法与 scene.js 物理同源
+            assert.strictEqual(pushSceneSnapshot, scnPushSnapshot, 'pushSceneSnapshot 重导出必须物理同源');
+            assert.strictEqual(rollbackScene, scnRollback, 'rollbackScene 重导出必须物理同源');
+            assert.strictEqual(restoreSceneSnapshot, scnRestoreSnapshot, 'restoreSceneSnapshot 重导出必须物理同源');
+            assert.strictEqual(getSceneHistory, scnGetHistory, 'getSceneHistory 重导出必须物理同源');
+            assert.strictEqual(updateScene, scnUpdateScene, 'updateScene 重导出必须物理同源');
 
-        // 继承 (undefined): 保持原有 location
-        scnUpdateScene({ time: '夜半' });
-        let s = getState();
-        assert.strictEqual(s.scene.location, '神策军大营', '未提供字段严格继承旧值');
-        assert.strictEqual(s.scene.time, '夜半', '有效字符串覆盖旧值');
+            // 2. 验证三态 PATCH 语义
+            // 继承 (undefined): 保持原有 location
+            scnUpdateScene({ time: '夜半' });
+            let s = getState();
+            assert.strictEqual(s.scene.location, '神策军大营', '未提供字段严格继承旧值');
+            assert.strictEqual(s.scene.time, '夜半', '有效字符串覆盖旧值');
 
-        // 显式清空 (null 或 ""):
-        scnUpdateScene({ action: null });
-        s = getState();
-        assert.strictEqual(s.scene.action, '', 'null 显式清空 action');
+            // 显式清空 (null 或 ""):
+            scnUpdateScene({ action: null });
+            s = getState();
+            assert.strictEqual(s.scene.action, '', 'null 显式清空 action');
 
-        // 防污染：非字符串对象被拒绝
-        scnUpdateScene({ location: { invalid: 'object' } });
-        s = getState();
-        assert.strictEqual(s.scene.location, '神策军大营', '非字符串对象拒绝覆盖');
+            // 防污染：非字符串对象被拒绝
+            scnUpdateScene({ location: { invalid: 'object' } });
+            s = getState();
+            assert.strictEqual(s.scene.location, '神策军大营', '非字符串对象拒绝覆盖');
+        } finally {
+            Object.assign(mockContext, origCtx);
+            clearStateCache();
+            loadCurrentState();
+        }
     });
 
     // ─────────────────────────────────────────────────────────────
@@ -4006,38 +4062,47 @@ Intermediate analysis details...
     // T92: 现场回滚 (rollbackScene) 与快照恢复 (restoreSceneSnapshot) 契约测试
     // ─────────────────────────────────────────────────────────────
     test('T92: 现场回滚 (rollbackScene) 与快照恢复 (restoreSceneSnapshot) 契约与异常边界', () => {
-        mockContext.chatMetadata = { [MODULE_NAME]: { version: 3, scene: { location: '初始密室' }, scene_history: [] } };
-        loadCurrentState();
+        const origCtx = { ...mockContext };
+        try {
+            mockContext.chatId = 'chat_t92_rollback';
+            mockContext.chatMetadata = { [MODULE_NAME]: { version: 3, scene: { location: '初始密室' }, scene_history: [] } };
+            clearStateCache();
+            loadCurrentState();
 
-        // 1. 空历史时回滚优雅防御
-        const rollEmpty = scnRollback();
-        assert.strictEqual(rollEmpty.success, false);
-        assert.strictEqual(rollEmpty.message, '暂无可回滚的历史快照');
+            // 1. 空历史时回滚优雅防御
+            const rollEmpty = scnRollback();
+            assert.strictEqual(rollEmpty.success, false);
+            assert.strictEqual(rollEmpty.message, '暂无可回滚的历史快照');
 
-        // 2. 越界恢复索引防御
-        const restInvalid = scnRestoreSnapshot(99);
-        assert.strictEqual(restInvalid.success, false);
-        assert.strictEqual(restInvalid.message, '指定的历史快照索引无效');
+            // 2. 越界恢复索引防御
+            const restInvalid = scnRestoreSnapshot(99);
+            assert.strictEqual(restInvalid.success, false);
+            assert.strictEqual(restInvalid.message, '指定的历史快照索引无效');
 
-        // 3. 执行变更并回滚
-        scnUpdateScene({ location: '暴风雨中的灯塔' });
-        assert.strictEqual(getState().scene.location, '暴风雨中的灯塔');
-        assert.strictEqual(scnGetHistory().length, 1);
+            // 3. 执行变更并回滚
+            scnUpdateScene({ location: '暴风雨中的灯塔' });
+            assert.strictEqual(getState().scene.location, '暴风雨中的灯塔');
+            assert.strictEqual(scnGetHistory().length, 1);
 
-        const rollOk = scnRollback();
-        assert.strictEqual(rollOk.success, true);
-        assert.strictEqual(getState().scene.location, '初始密室', '回滚后地点成功恢复为初始密室');
+            const rollOk = scnRollback();
+            assert.strictEqual(rollOk.success, true);
+            assert.strictEqual(getState().scene.location, '初始密室', '回滚后地点成功恢复为初始密室');
 
-        // 4. 多次变更后的指定索引恢复
-        scnUpdateScene({ location: '地点A' });
-        scnUpdateScene({ location: '地点B' });
-        scnUpdateScene({ location: '地点C' });
+            // 4. 多次变更后的指定索引恢复
+            scnUpdateScene({ location: '地点A' });
+            scnUpdateScene({ location: '地点B' });
+            scnUpdateScene({ location: '地点C' });
 
-        const history = scnGetHistory();
-        assert.ok(history.length >= 2);
-        const restOk = scnRestoreSnapshot(0);
-        assert.strictEqual(restOk.success, true);
-        assert.strictEqual(getState().scene.location, history[0].scene.location, '指定索引恢复成功');
+            const history = scnGetHistory();
+            assert.ok(history.length >= 2);
+            const restOk = scnRestoreSnapshot(0);
+            assert.strictEqual(restOk.success, true);
+            assert.strictEqual(getState().scene.location, history[0].scene.location, '指定索引恢复成功');
+        } finally {
+            Object.assign(mockContext, origCtx);
+            clearStateCache();
+            loadCurrentState();
+        }
     });
 
     // ─────────────────────────────────────────────────────────────
@@ -4076,52 +4141,62 @@ Intermediate analysis details...
     // T94: 跨版本状态平滑升级与备份导入导出同源性端到端测试
     // ─────────────────────────────────────────────────────────────
     test('T94: 跨版本状态平滑升级与备份导入导出同源性端到端测试', () => {
-        // 1. 模拟旧版 v2 缺失三态场景与旧记忆格式
-        const legacyStored = {
-            version: 2,
-            scene: {
-                location: '旧版客栈',
-                time: '子夜'
-            },
-            memories: [
-                { id: 'leg-1', content: '客栈地窖藏有火药', scope: 'character', character: '角色A' },
-                { id: 'leg-2', content: '天下大势分久必合', scope: 'world' }
-            ]
-        };
+        const origCtx = { ...mockContext };
+        try {
+            mockContext.chatId = 'chat_t94_migration';
+            clearStateCache();
 
-        const migratedState = migMigrateState(legacyStored, DEFAULT_STATE, mockContext);
-        assert.strictEqual(migratedState.version, 3, '版本成功平滑升级至 3');
-        assert.strictEqual(migratedState.scene.location, '旧版客栈');
-        assert.strictEqual(migratedState.scene.scene_id, 'scene_init');
-        assert.strictEqual(migratedState.memories.length, 2);
-        assert.strictEqual(migratedState.memories[0].lifecycle, MEMORY_LIFECYCLE.ACTIVE);
+            // 1. 模拟旧版 v2 缺失三态场景与旧记忆格式
+            const legacyStored = {
+                version: 2,
+                scene: {
+                    location: '旧版客栈',
+                    time: '子夜'
+                },
+                memories: [
+                    { id: 'leg-1', content: '客栈地窖藏有火药', scope: 'character', character: '角色A' },
+                    { id: 'leg-2', content: '天下大势分久必合', scope: 'world' }
+                ]
+            };
 
-        // 2. 导出数据包结构规范性
-        const exportedPkg = migExportPackage(migratedState, mockContext);
-        assert.strictEqual(exportedPkg.plugin, MODULE_NAME);
-        assert.strictEqual(exportedPkg.version, EXTENSION_VERSION);
-        assert.strictEqual(exportedPkg.character_name, '角色A');
-        assert.strictEqual(exportedPkg.memories.length, 2);
+            const migratedState = migMigrateState(legacyStored, DEFAULT_STATE, mockContext);
+            assert.strictEqual(migratedState.version, 3, '版本成功平滑升级至 3');
+            assert.strictEqual(migratedState.scene.location, '旧版客栈');
+            assert.strictEqual(migratedState.scene.scene_id, 'scene_init');
+            assert.strictEqual(migratedState.memories.length, 2);
+            assert.strictEqual(migratedState.memories[0].lifecycle, MEMORY_LIFECYCLE.ACTIVE);
 
-        // 3. state.js 代理导出与 migration.js 导出的一致性
-        mockContext.chatMetadata = { [MODULE_NAME]: legacyStored };
-        loadCurrentState();
-        const stateExported = exportMemoryData();
-        assert.strictEqual(stateExported.memories.length, exportedPkg.memories.length);
-        assert.strictEqual(stateExported.character_name, exportedPkg.character_name);
+            // 2. 导出数据包结构规范性
+            const exportedPkg = migExportPackage(migratedState, mockContext);
+            assert.strictEqual(exportedPkg.plugin, MODULE_NAME);
+            assert.strictEqual(exportedPkg.version, EXTENSION_VERSION);
+            assert.strictEqual(exportedPkg.character_name, '角色A');
+            assert.strictEqual(exportedPkg.memories.length, 2);
 
-        // 4. importMemoryData 代理调用验证
-        const newBackup = {
-            plugin: MODULE_NAME,
-            version: '0.1.35',
-            memories: [
-                { id: 'new-mem-99', content: '全新引入的公共历史', scope: 'world', type: 'fact' }
-            ]
-        };
-        const importRes = importMemoryData(newBackup, 'merge');
-        assert.strictEqual(importRes.success, true);
-        assert.strictEqual(importRes.imported, 1);
-        assert.ok(getState().memories.some(m => m.content === '全新引入的公共历史'));
+            // 3. state.js 代理导出与 migration.js 导出的一致性
+            mockContext.chatMetadata = { [MODULE_NAME]: legacyStored };
+            loadCurrentState();
+            const stateExported = exportMemoryData();
+            assert.strictEqual(stateExported.memories.length, exportedPkg.memories.length);
+            assert.strictEqual(stateExported.character_name, exportedPkg.character_name);
+
+            // 4. importMemoryData 代理调用验证
+            const newBackup = {
+                plugin: MODULE_NAME,
+                version: '0.1.35',
+                memories: [
+                    { id: 'new-mem-99', content: '全新引入的公共历史', scope: 'world', type: 'fact' }
+                ]
+            };
+            const importRes = importMemoryData(newBackup, 'merge');
+            assert.strictEqual(importRes.success, true);
+            assert.strictEqual(importRes.imported, 1);
+            assert.ok(getState().memories.some(m => m.content === '全新引入的公共历史'));
+        } finally {
+            Object.assign(mockContext, origCtx);
+            clearStateCache();
+            loadCurrentState();
+        }
     });
 
     // ─────────────────────────────────────────────────────────────
@@ -7014,7 +7089,7 @@ Intermediate analysis details...
             // 5.1 验证全局对象自动挂载
             const api = getGlobalApi();
             assert.ok(api, 'getGlobalApi 必须返回实例');
-            assert.strictEqual(api.version, '0.1.50', 'SDK 版本必须严格为 0.1.50');
+            assert.strictEqual(api.version, '0.1.51', 'SDK 版本必须严格为 0.1.51');
             assert.strictEqual(globalThis.STPersistentMemoryAPI, api, '必须挂载至 globalThis.STPersistentMemoryAPI');
 
             // 5.2 状态与配置接口
@@ -8700,13 +8775,31 @@ Intermediate analysis details...
             buildStandardZip(fakeEntries);
         }, /达到或超出经典 ZIP 格式上限/, '条目总数达到 65535 时必须拒绝生成损坏归档');
 
-        // 3. 验证中央目录尺寸无提前截断防御 (非安全整数或 >= 4 GiB 主动拒绝)
+        // 3. 验证单文件原始容量与压缩后容量超过 4 GiB 主动拒绝
         assert.throws(() => {
             const hugeData = { length: MAX_CLASSIC_ZIP_SIZE + 10 };
             buildStandardZip([{ name: 'overflow.bin', isDir: false, data: hugeData }]);
         }, /超出经典 ZIP 4 GiB 上限/, '超过 4 GiB 数据必须阻断');
 
-        // 4. 验证 scanEntries 针对符号链接安全跳过 (防目录逃逸)
+        // 4. 验证 calculateZipLayout 支持 Dry-Run 模拟超大规模容量测试：
+        // 4.1 模拟累计局部头偏移量溢出 (offset >= 4 GiB)
+        assert.throws(() => {
+            calculateZipLayout([
+                { name: 'part1.bin', simulatedDataSize: 0x80000000, simulatedCompSize: 0x80000000 },
+                { name: 'part2.bin', simulatedDataSize: 0x80000000, simulatedCompSize: 0x80000000 }
+            ], { dryRun: true });
+        }, /超出经典 ZIP 4 GiB 上限/, '累计偏移量达到或超过 4 GiB 必须被 calculateZipLayout 拦截');
+
+        // 4.2 验证合法小规模 Dry-Run 布局计算准确无误
+        const dryLayout = calculateZipLayout([
+            { name: 'a.txt', simulatedDataSize: 100, simulatedCompSize: 50 },
+            { name: 'b.txt', simulatedDataSize: 200, simulatedCompSize: 120 }
+        ], { dryRun: true });
+        assert.strictEqual(dryLayout.count, 2, '干运行条目数应为 2');
+        assert.ok(dryLayout.cdStart > 0, '中央目录偏移量计算有效');
+        assert.ok(dryLayout.totalZipSize > dryLayout.cdStart, '总 ZIP 尺寸必须大于中央目录起始偏移');
+
+        // 5. 验证 scanEntries 针对符号链接安全跳过 (防目录逃逸)
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-symlink-test-'));
         try {
             const normalFile = path.join(tmpDir, 'normal.txt');
@@ -8781,9 +8874,8 @@ Intermediate analysis details...
             // 恢复 localStorage 行为
             global.localStorage.setItem = origSetItem;
 
-            // 2. 验证“宿主崩溃导致元数据陈旧，从 localStorage 备份自动自愈”
-            // 构造场景：localStorage 中保存了更新的 revision 10，而宿主元数据仅停留在 revision 3
-            const advancedState = {
+            // 2. 5 级容灾矩阵逐级测试
+            const advancedBackup = {
                 version: 3,
                 state_revision: 10,
                 scene: { location: '自愈避难所', characters: ['角色A'] },
@@ -8797,9 +8889,37 @@ Intermediate analysis details...
                     }
                 ]
             };
-            mockLocalStorage['ST_PM_STATE_BACKUP_chat_disaster_recovery'] = JSON.stringify(advancedState);
+            mockLocalStorage['ST_PM_STATE_BACKUP_chat_disaster_recovery'] = JSON.stringify(advancedBackup);
 
-            const staleHostMetadata = {
+            // 第 1 级：!metadata (宿主元数据对象完全缺失)
+            mockContext.chatMetadata = null;
+            clearStateCache();
+            const fromTier1 = loadCurrentState();
+            assert.strictEqual(fromTier1.state_revision, 10, 'Tier 1: metadata 为 null 时平滑恢复本地容灾备份');
+            assert.strictEqual(fromTier1.scene.location, '自愈避难所', 'Tier 1: 地点保持一致');
+
+            // 第 2 级：!hostEntry (宿主元数据存在但插件状态条目缺失)
+            mockContext.chatMetadata = {};
+            clearStateCache();
+            const fromTier2 = loadCurrentState();
+            assert.strictEqual(fromTier2.state_revision, 10, 'Tier 2: 宿主缺失插件条目时自动从本地备份自愈');
+            assert.strictEqual(mockContext.chatMetadata[MODULE_NAME].state_revision, 10, 'Tier 2: 宿主元数据同步还原');
+
+            // 第 3 级：hostRev <= 0 (插件条目存在但缺少有效 revision)
+            mockContext.chatMetadata = {
+                [MODULE_NAME]: {
+                    version: 3,
+                    scene: { location: '旧无版次据点' },
+                    memories: []
+                }
+            };
+            clearStateCache();
+            const fromTier3 = loadCurrentState();
+            assert.strictEqual(fromTier3.state_revision, 10, 'Tier 3: 宿主条目无 revision 时采纳本地备份自愈');
+            assert.strictEqual(fromTier3.scene.location, '自愈避难所', 'Tier 3: 恢复有效现场');
+
+            // 第 4 级：localRev > hostRev (本地备份版本领先)
+            mockContext.chatMetadata = {
                 [MODULE_NAME]: {
                     version: 3,
                     state_revision: 3,
@@ -8807,23 +8927,24 @@ Intermediate analysis details...
                     memories: []
                 }
             };
-            mockContext.chatMetadata = staleHostMetadata;
-
             clearStateCache();
-            const reloaded = loadCurrentState();
+            const fromTier4 = loadCurrentState();
+            assert.strictEqual(fromTier4.state_revision, 10, 'Tier 4: 本地领先时自愈更新宿主元数据');
+            assert.strictEqual(mockContext.chatMetadata[MODULE_NAME].state_revision, 10, 'Tier 4: 宿主元数据已更新为 10');
 
-            // 验证自愈生效
-            assert.strictEqual(reloaded.state_revision, 10, '系统必须自动识别并采纳更高修订号的本地容灾备份');
-            assert.strictEqual(reloaded.scene.location, '自愈避难所', '现场状态已从本地容灾备份成功自愈');
-            assert.strictEqual(reloaded.memories.length, 1, '记忆条目成功自愈');
-            assert.strictEqual(mockContext.chatMetadata[MODULE_NAME].state_revision, 10, '宿主元数据必须被同步修复更新');
-
-            // 3. 验证“宿主元数据完全缺失 (metadata 为 null) 时从本地备份恢复”
-            mockContext.chatMetadata = null;
+            // 第 5 级：hostRev >= localRev (宿主元数据版本相同或领先，宿主为权威源)
+            mockContext.chatMetadata = {
+                [MODULE_NAME]: {
+                    version: 3,
+                    state_revision: 12,
+                    scene: { location: '宿主最新前哨站', characters: ['角色A'] },
+                    memories: [{ id: 'mem-host-01', content: '宿主最新记忆', type: 'fact', scope: 'world' }]
+                }
+            };
             clearStateCache();
-            const fromNullMeta = loadCurrentState();
-            assert.strictEqual(fromNullMeta.state_revision, 10, 'metadata 为 null 时应平滑恢复本地容灾备份');
-            assert.strictEqual(fromNullMeta.scene.location, '自愈避难所', '地点保持一致');
+            const fromTier5 = loadCurrentState();
+            assert.strictEqual(fromTier5.state_revision, 12, 'Tier 5: 宿主领先时以宿主为绝对权威源');
+            assert.strictEqual(fromTier5.scene.location, '宿主最新前哨站', 'Tier 5: 保持宿主现场');
         } finally {
             Object.assign(mockContext, origCtx);
             mockContext.saveMetadata = origSaveMetadata;
@@ -8948,6 +9069,45 @@ Intermediate analysis details...
             } finally {
                 unsubscribe();
             }
+        } finally {
+            Object.assign(mockContext, origCtx);
+            clearStateCache();
+            loadCurrentState();
+        }
+    });
+
+    // ─────────────────────────────────────────────────────────────
+    // T147: batchUpdate 在冷启动 (stateCache === null) 时遇到异常完整回滚并还原初始空状态 (P1 闭环)
+    // ─────────────────────────────────────────────────────────────
+    test('T147: batchUpdate 在冷启动 (stateCache === null) 时遇到异常完整回滚并还原初始空状态 (P1 闭环)', () => {
+        const origCtx = { ...mockContext };
+        try {
+            mockContext.chatId = 'chat_t147_cold_start';
+            mockContext.chatMetadata = {};
+            clearStateCache();
+
+            // 触发一笔冷启动阶段内部异常的事务
+            assert.throws(() => {
+                batchUpdate(() => {
+                    updateScene({ location: '冷启动异常试验场' });
+                    addMemory({
+                        content: '冷启动未提交记忆',
+                        type: 'fact',
+                        scope: 'world'
+                    });
+                    throw new Error('模拟冷启动批处理中途抛出致命错误');
+                });
+            }, /模拟冷启动批处理中途抛出致命错误/);
+
+            // 核心断言：
+            // 1. 宿主元数据中未落盘的脏条目必须被删除回滚
+            assert.strictEqual(mockContext.chatMetadata[MODULE_NAME], undefined, '宿主元数据中的未提交脏条目必须被清除');
+
+            // 2. 重新加载状态，验证内存与缓存完全处于初始纯净状态
+            const reloaded = loadCurrentState();
+            assert.strictEqual(reloaded.scene.location, '', '重载后地点必须为空初始状态');
+            assert.strictEqual(reloaded.memories.length, 0, '重载后记忆条数必须为 0');
+            assert.strictEqual(reloaded.memories.some(m => m.content.includes('冷启动未提交记忆')), false, '脏记忆不得以任何形式残留');
         } finally {
             Object.assign(mockContext, origCtx);
             clearStateCache();
