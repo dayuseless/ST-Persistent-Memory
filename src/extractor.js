@@ -5,7 +5,7 @@
 
 import { MODULE_NAME, MEMORY_TYPES, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_SCOPE } from './config.js';
 import { getState, getSettings, saveCurrentState, batchUpdate, getActiveWorldBookInfo, applyInactivitySleep } from './state.js';
-import { getContextParticipants, validateMemoryAcl, normalizeAndValidateMemory, checkAclEscalation, recordAclAudit } from './acl.js';
+import { getContextParticipants, validateMemoryAcl, normalizeAndValidateMemory, checkAclEscalation, recordAclAudit, resolveCanonicalParticipant } from './acl.js';
 import { withTimeout, executeDigestRequest, testCustomApiConnection, DIGEST_REQUEST_TIMEOUT_MS, TEST_CONNECTION_TIMEOUT_MS } from './api.js';
 import {
     stripThinkingTags,
@@ -72,6 +72,7 @@ export {
     buildBacklogDigestPrompt,
     buildConsolidationPrompt,
     getContextParticipants,
+    resolveCanonicalParticipant,
     validateMemoryAcl,
     normalizeAndValidateMemory,
     checkAclEscalation,

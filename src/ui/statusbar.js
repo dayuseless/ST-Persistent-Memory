@@ -606,11 +606,15 @@ function bindStatusBarEvents(barEl, doc) {
     });
 }
 
+let isSceneMacrosRegistered = false;
+
 /**
  * 注册 SillyTavern 原生动态宏 (Native Macros)
  * 供用户角色卡开场白、描述、世界书与第三方插件直接通过 {{pm_location}} 等读取
  */
 export function registerSceneMacros() {
+    if (isSceneMacrosRegistered) return;
+
     let c = null;
     try {
         c = window?.SillyTavern?.getContext?.();
@@ -667,7 +671,9 @@ export function registerSceneMacros() {
     definitions.forEach(({ name, description, handler }) => {
         try {
             if (typeof window !== 'undefined' && window.macros?.registry && typeof window.macros.registry.registerMacro === 'function') {
-                window.macros.registry.registerMacro(name, handler, description);
+                if (!window.macros.registry.hasMacro(name)) {
+                    window.macros.registry.registerMacro(name, handler, description);
+                }
             } else if (c.macros && typeof c.macros.register === 'function') {
                 c.macros.register(name, {
                     description,
@@ -680,4 +686,6 @@ export function registerSceneMacros() {
             console.warn(`[${MODULE_NAME}] 宏 {{${name}}} 注册警告:`, e);
         }
     });
+
+    isSceneMacrosRegistered = true;
 }

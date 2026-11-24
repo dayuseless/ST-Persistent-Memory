@@ -18,25 +18,99 @@ import { showAdvancedSettingsModal, showInjectionInspectorModal } from './modal.
 import { renderStatusBar } from './statusbar.js';
 
 /**
- * 一键提取并同步 SillyTavern 原生连接设置中的 Custom / OpenAI API 端点、密钥与模型
+ * 一键提取并同步 SillyTavern 原生连接设置中的端点、密钥与模型
+ * 全面支持 DeepSeek, SiliconFlow, OpenRouter, Claude, OpenAI, Moonshot, Custom 等
  */
 export function importSillyTavernApiConfig() {
     let url = '';
     let key = '';
     let model = '';
+    let source = '';
 
     try {
         const c = typeof window !== 'undefined' && window.SillyTavern?.getContext ? window.SillyTavern.getContext() : null;
 
         // 1. 尝试从酒馆 DOM 元素中提取 (最实时，用户当前在酒馆设置界面填写的)
         if (typeof document !== 'undefined') {
-            const customUrlEl = document.getElementById('custom_api_url_text');
-            const customKeyEl = document.getElementById('api_key_custom') || document.getElementById('api_key_openai');
-            const customModelEl = document.getElementById('custom_model_id') || document.getElementById('model_custom_select') || document.getElementById('model_openai_select');
+            const sourceEl = document.getElementById('chat_completion_source');
+            source = (sourceEl?.value || '').trim().toLowerCase();
 
-            if (customUrlEl?.value) url = customUrlEl.value.trim();
-            if (customKeyEl?.value) key = customKeyEl.value.trim();
-            if (customModelEl?.value) model = customModelEl.value.trim();
+            // 根据当前激活的 API 来源分别读取
+            if (source === 'deepseek') {
+                url = 'https://api.deepseek.com';
+                const keyEl = document.getElementById('api_key_deepseek');
+                const modelEl = document.getElementById('model_deepseek_select');
+                if (keyEl?.value) key = keyEl.value.trim();
+                if (modelEl?.value) model = modelEl.value.trim();
+            } else if (source === 'siliconflow') {
+                url = 'https://api.siliconflow.cn/v1';
+                const keyEl = document.getElementById('api_key_siliconflow');
+                const modelEl = document.getElementById('model_siliconflow_select');
+                if (keyEl?.value) key = keyEl.value.trim();
+                if (modelEl?.value) model = modelEl.value.trim();
+            } else if (source === 'openrouter') {
+                url = 'https://openrouter.ai/api/v1';
+                const keyEl = document.getElementById('api_key_openrouter') || document.getElementById('api_key_openrouter-tg');
+                const modelEl = document.getElementById('model_openrouter_select');
+                if (keyEl?.value) key = keyEl.value.trim();
+                if (modelEl?.value) model = modelEl.value.trim();
+            } else if (source === 'claude') {
+                url = 'https://api.anthropic.com/v1';
+                const keyEl = document.getElementById('api_key_claude');
+                const modelEl = document.getElementById('model_claude_select');
+                if (keyEl?.value) key = keyEl.value.trim();
+                if (modelEl?.value) model = modelEl.value.trim();
+            } else if (source === 'openai') {
+                url = 'https://api.openai.com/v1';
+                const keyEl = document.getElementById('api_key_openai');
+                const modelEl = document.getElementById('model_openai_select');
+                if (keyEl?.value) key = keyEl.value.trim();
+                if (modelEl?.value) model = modelEl.value.trim();
+            } else if (source === 'moonshot') {
+                url = 'https://api.moonshot.cn/v1';
+                const keyEl = document.getElementById('api_key_moonshot');
+                const modelEl = document.getElementById('model_moonshot_select');
+                if (keyEl?.value) key = keyEl.value.trim();
+                if (modelEl?.value) model = modelEl.value.trim();
+            } else if (source === 'groq') {
+                url = 'https://api.groq.com/openai/v1';
+                const keyEl = document.getElementById('api_key_groq');
+                const modelEl = document.getElementById('model_groq_select');
+                if (keyEl?.value) key = keyEl.value.trim();
+                if (modelEl?.value) model = modelEl.value.trim();
+            } else if (source === 'custom') {
+                const customUrlEl = document.getElementById('custom_api_url_text');
+                const customKeyEl = document.getElementById('api_key_custom');
+                const customModelEl = document.getElementById('custom_model_id') || document.getElementById('model_custom_select');
+                if (customUrlEl?.value) url = customUrlEl.value.trim();
+                if (customKeyEl?.value) key = customKeyEl.value.trim();
+                if (customModelEl?.value) model = customModelEl.value.trim();
+            }
+
+            // 通用回退：若某项为空，遍历常规输入框
+            if (!url) {
+                const customUrlEl = document.getElementById('custom_api_url_text');
+                if (customUrlEl?.value) url = customUrlEl.value.trim();
+            }
+            if (!key) {
+                const anyKeyEl = document.getElementById('api_key_deepseek')
+                    || document.getElementById('api_key_siliconflow')
+                    || document.getElementById('api_key_custom')
+                    || document.getElementById('api_key_openai')
+                    || document.getElementById('api_key_openrouter')
+                    || document.getElementById('api_key_claude');
+                if (anyKeyEl?.value) key = anyKeyEl.value.trim();
+            }
+            if (!model) {
+                const anyModelEl = document.getElementById('model_deepseek_select')
+                    || document.getElementById('model_siliconflow_select')
+                    || document.getElementById('custom_model_id')
+                    || document.getElementById('model_custom_select')
+                    || document.getElementById('model_openai_select')
+                    || document.getElementById('model_openrouter_select')
+                    || document.getElementById('model_claude_select');
+                if (anyModelEl?.value) model = anyModelEl.value.trim();
+            }
         }
 
         // 2. 尝试从酒馆上下文 chatCompletionSettings 中提取兜底
@@ -52,7 +126,7 @@ export function importSillyTavernApiConfig() {
         console.warn(`[${MODULE_NAME}] 读取酒馆 API 设置失败:`, e);
     }
 
-    return { url, key, model };
+    return { url, key, model, source };
 }
 
 /**
@@ -224,6 +298,9 @@ export function renderNativeDrawerContent(onToggleHUD, onRenderPanel) {
                         <span class="pm-slider"></span>
                     </div>
                 </label>
+                <div style="font-size: 11px; color: #475569; background: rgba(37, 99, 235, 0.06); border: 1px solid rgba(37, 99, 235, 0.15); border-radius: 6px; padding: 6px 8px; margin-top: -2px; margin-bottom: 8px; line-height: 1.4;">
+                    <i class="fa-solid fa-circle-info" style="color: #2563eb;"></i> <b>推荐默认保持关闭</b>：未开启时，插件自动复用当前酒馆主会话（DeepSeek、Claude、OpenAI 等均<b>免填 Key、零配置、无跨域限制</b>）。仅当你想使用独立模型（如本地 Ollama 或更便宜的省流模型）提炼时才需开启。
+                </div>
                 <div id="pm-native-custom-api-body" style="${settings.useCustomApi ? 'display: block;' : 'display: none;'}">
                     <div class="pm-input-row pm-mb-4">
                         <label class="pm-input-label">Base URL (例如 https://api.openai.com/v1 或本地 http://localhost:11434/v1):</label>
@@ -507,9 +584,13 @@ export function renderNativeDrawerContent(onToggleHUD, onRenderPanel) {
         }
         syncNativeInputs();
         if (count > 0) {
-            window.toastr?.success?.(`已同步酒馆配置 (端点: ${conf.url || '未变'}, 模型: ${conf.model || '未变'})`, '持续记忆');
+            if (!conf.key) {
+                window.toastr?.success?.(`已同步酒馆配置 (端点: ${conf.url || '默认'}, 模型: ${conf.model || '未变'})。\n提示：若酒馆将 Key 保存在服务端未暴露，可直接保持“启用独立提炼 API”关闭，插件将通过酒馆代理自动复用！`, '持续记忆', { timeOut: 8000 });
+            } else {
+                window.toastr?.success?.(`已同步酒馆配置 (端点: ${conf.url || '未变'}, 模型: ${conf.model || '未变'})`, '持续记忆');
+            }
         } else {
-            window.toastr?.info?.('未能从酒馆连接设置读取到有效 Custom/OpenAI 配置，请在酒馆连接处填写或手动输入', '持续记忆');
+            window.toastr?.info?.('未能从酒馆连接设置读取到有效 API 配置。\n提示：若酒馆主会话已正常连通，可直接关闭“启用独立提炼 API”，插件将全自动复用主连接！', '持续记忆', { timeOut: 7000 });
         }
     });
 

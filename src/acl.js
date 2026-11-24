@@ -89,6 +89,109 @@ export function getContextParticipants(c, state = null) {
 }
 
 /**
+ * 规范化与消歧会话参与者名称 (Canonical Participant Resolution)
+ * 解决大模型提取角色名时省略前后缀/称谓 (如将 "拜金表姐柳如烟" 提取为 "柳如烟")、
+ * 或将玩家提取为通用代词 (如 "{{user}}", "user", "玩家") 导致的 ACL 准入与准出误拦截。
+ *
+ * @param {string} candidateName - 待匹配名称 (如 "柳如烟", "{{user}}")
+ * @param {Set<string>|Array<string>} participants - 权威可信参与者名单
+ * @param {object} [options]
+ * @param {object} [options.context] - SillyTavern 上下文
+ * @param {string} [options.userName] - 显式指定的玩家名
+ * @returns {string|null} 匹配到的权威规范名称，未匹配时返回 null
+ */
+export function resolveCanonicalParticipant(candidateName, participants, options = {}) {
+    if (!candidateName || typeof candidateName !== 'string') return null;
+    const raw = candidateName.trim();
+    if (!raw) return null;
+
+    const partList = Array.isArray(participants)
+        ? participants.filter(p => typeof p === 'string' && p.trim()).map(p => p.trim())
+        : (participants instanceof Set
+            ? Array.from(participants).filter(p => typeof p === 'string' && p.trim()).map(p => p.trim())
+            : []);
+
+    if (partList.length === 0) return null;
+
+    const candLower = raw.toLowerCase();
+
+    // 1. 精确匹配 (大小写不敏感)
+    for (const p of partList) {
+        if (p.toLowerCase() === candLower) {
+            return p;
+        }
+    }
+
+    // 2. 玩家通用占位符/别名匹配
+    const c = options.context || (typeof window !== 'undefined' ? window.SillyTavern?.getContext?.() : null);
+    const userName = options.userName || c?.name1;
+    const userLower = typeof userName === 'string' && userName.trim() ? userName.trim().toLowerCase() : null;
+
+    const USER_ALIASES = new Set(['{{user}}', '{user}', 'user', '<user>', '玩家', '主角', 'player', '你', '我']);
+    if (USER_ALIASES.has(candLower) || (userLower && candLower === userLower)) {
+        if (userLower) {
+            const matchedUser = partList.find(p => p.toLowerCase() === userLower);
+            if (matchedUser) return matchedUser;
+        }
+        if (partList.length > 0 && userName) {
+            return userName.trim();
+        }
+    }
+
+    // 3. 装饰符清洗函数 (去除常见的书名号、括号、称谓前缀)
+    const stripDecorators = (name) => {
+        return name
+            .replace(/[【\[(（<][^】\])）>]*[】\])）>]/g, '')
+            .replace(/^[@#·\-_*~]+|[@#·\-_*~]+$/g, '')
+            .trim();
+    };
+
+    const cleanCand = stripDecorators(raw);
+    const cleanCandLower = cleanCand.toLowerCase();
+
+    // 4. 清洗后全等匹配
+    if (cleanCandLower) {
+        for (const p of partList) {
+            const cleanP = stripDecorators(p).toLowerCase();
+            if (cleanP && cleanP === cleanCandLower) {
+                return p;
+            }
+        }
+    }
+
+    // 5. 子串包含消歧 (排除玩家身份后，检查单向或双向包含)
+    const nonUserPartList = userLower
+        ? partList.filter(p => p.toLowerCase() !== userLower)
+        : partList;
+
+    if (cleanCandLower.length >= 2) {
+        const matchingParticipants = nonUserPartList.filter(p => {
+            const pLower = p.toLowerCase();
+            const cleanPLower = stripDecorators(p).toLowerCase();
+            return pLower.includes(cleanCandLower)
+                || cleanCandLower.includes(pLower)
+                || (cleanPLower && cleanPLower.includes(cleanCandLower))
+                || (cleanPLower && cleanCandLower.includes(cleanPLower));
+        });
+
+        if (matchingParticipants.length === 1) {
+            return matchingParticipants[0];
+        }
+    }
+
+    // 6. 单聊模式兜底：当在场仅有 1 位 AI 角色且候选词长度 >= 2 时
+    if (nonUserPartList.length === 1 && cleanCandLower.length >= 2) {
+        const singleChar = nonUserPartList[0];
+        const singleCharLower = singleChar.toLowerCase();
+        if (singleCharLower.includes(cleanCandLower) || cleanCandLower.includes(singleCharLower)) {
+            return singleChar;
+        }
+    }
+
+    return null;
+}
+
+/**
  * 统一 ACL 判定层：检验条目的知情范围与参与者权限 (Validate Memory ACL)
  * @param {object} candidate - 包含 { scope, character, known_by } 的候选对象
  * @param {Set<string>|null} participants - 权威可信参与者名单
@@ -148,6 +251,21 @@ export function validateMemoryAcl(candidate, participants = null, options = {}) 
         }
     }
 
+    // 规范化角色与知情者 (通过权威名单解析别名与包含关系，防止因称号/前缀如“拜金表姐柳如烟”对“柳如烟”误判)
+    let resolvedChar = char;
+    if (char && effectiveParticipants && effectiveParticipants.size > 0) {
+        const canonical = resolveCanonicalParticipant(char, effectiveParticipants, options);
+        if (canonical) resolvedChar = canonical;
+    }
+
+    let resolvedKnownBy = knownBy;
+    if (knownBy.length > 0 && effectiveParticipants && effectiveParticipants.size > 0) {
+        resolvedKnownBy = knownBy.map(k => {
+            const canonical = resolveCanonicalParticipant(k, effectiveParticipants, options);
+            return canonical || k;
+        });
+    }
+
     if (effectiveParticipants !== null && effectiveParticipants !== undefined) {
         if (effectiveParticipants.size === 0) {
             // 名单为空时，受限范围记忆全部 Fail-Closed 拒绝
@@ -160,16 +278,16 @@ export function validateMemoryAcl(candidate, participants = null, options = {}) 
             }
         } else {
             // 1. 角色私密记忆：归属角色必须属于实际参战者
-            if (scope === MEMORY_SCOPE.CHARACTER && !effectiveParticipants.has(char)) {
+            if (scope === MEMORY_SCOPE.CHARACTER && !effectiveParticipants.has(resolvedChar)) {
                 return {
                     allowed: false,
-                    reason: `私密记忆归属角色 "${char}" 超出当前会话实际参与者名单`,
+                    reason: `私密记忆归属角色 "${resolvedChar}" 超出当前会话实际参与者名单`,
                     code: 'UNAUTHORIZED_CHAR'
                 };
             }
             // 2. 共享机密记忆：known_by 中所有知情者必须全部属于实际参战者
             if (scope === MEMORY_SCOPE.SHARED) {
-                const unauthorized = knownBy.filter(k => !effectiveParticipants.has(k));
+                const unauthorized = resolvedKnownBy.filter(k => !effectiveParticipants.has(k));
                 if (unauthorized.length > 0) {
                     return {
                         allowed: false,
@@ -195,8 +313,8 @@ export function validateMemoryAcl(candidate, participants = null, options = {}) 
         allowed: true,
         code: 'OK',
         normalizedScope: scope,
-        normalizedCharacter: char,
-        normalizedKnownBy: knownBy
+        normalizedCharacter: resolvedChar,
+        normalizedKnownBy: resolvedKnownBy
     };
 }
 
@@ -560,7 +678,14 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
 
     // 3. 现场在场物理核验：受限记忆要求生成主体当下必须在物理现场名单中 (P1: 空名单 [] 严格拒绝，null 放行)
     if (requireInScene && sceneChars !== null) {
-        if (!sceneChars.includes(trimmedRecipient)) {
+        const isInScene = sceneChars.some(sc => {
+            if (sc === trimmedRecipient) return true;
+            if (sc.toLowerCase() === trimmedRecipient.toLowerCase()) return true;
+            if (sc.length >= 2 && trimmedRecipient.toLowerCase().includes(sc.toLowerCase())) return true;
+            if (trimmedRecipient.length >= 2 && sc.toLowerCase().includes(trimmedRecipient.toLowerCase())) return true;
+            return false;
+        });
+        if (!isInScene) {
             return {
                 allowed: false,
                 reason: `生成主体 "${trimmedRecipient}" 当前不在物理现场名单中`,
@@ -575,7 +700,13 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
         if (!char) {
             return { allowed: false, reason: '角色私密记忆缺失归属角色', scope };
         }
-        if (char !== trimmedRecipient) {
+        const isMatch = char === trimmedRecipient
+            || char.toLowerCase() === trimmedRecipient.toLowerCase()
+            || (sceneChars && resolveCanonicalParticipant(char, sceneChars, options) === resolveCanonicalParticipant(trimmedRecipient, sceneChars, options))
+            || (char.length >= 2 && trimmedRecipient.toLowerCase().includes(char.toLowerCase()))
+            || (trimmedRecipient.length >= 2 && char.toLowerCase().includes(trimmedRecipient.toLowerCase()));
+
+        if (!isMatch) {
             return {
                 allowed: false,
                 reason: `私密记忆归属角色 "${char}" 与当前生成主体 "${trimmedRecipient}" 不匹配`,
@@ -600,7 +731,15 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
             return { allowed: false, reason: '共享机密记忆缺少知情者名单', scope };
         }
 
-        if (!knownList.includes(trimmedRecipient)) {
+        const isRecipientKnown = knownList.some(k => {
+            if (k === trimmedRecipient) return true;
+            if (k.toLowerCase() === trimmedRecipient.toLowerCase()) return true;
+            if (k.length >= 2 && trimmedRecipient.toLowerCase().includes(k.toLowerCase())) return true;
+            if (trimmedRecipient.length >= 2 && k.toLowerCase().includes(trimmedRecipient.toLowerCase())) return true;
+            return false;
+        });
+
+        if (!isRecipientKnown) {
             return {
                 allowed: false,
                 reason: `当前生成主体 "${trimmedRecipient}" 不在知情者列表 [${knownList.join(', ')}] 中`,
@@ -613,7 +752,13 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
         let outsidersInScene = [];
         if (sceneChars !== null && sceneChars.length > 0) {
             const userName = typeof options.userName === 'string' ? options.userName.trim() : '';
-            outsidersInScene = sceneChars.filter(k => k && k !== userName && !knownList.includes(k));
+            const isKnown = (outsider) => knownList.some(k => {
+                if (k === outsider || k.toLowerCase() === outsider.toLowerCase()) return true;
+                if (k.length >= 2 && outsider.toLowerCase().includes(k.toLowerCase())) return true;
+                if (outsider.length >= 2 && k.toLowerCase().includes(outsider.toLowerCase())) return true;
+                return false;
+            });
+            outsidersInScene = sceneChars.filter(k => k && k !== userName && !isKnown(k));
             if (outsidersInScene.length > 0) {
                 extraWarning = ` [保密提示: 现场存在不知情者 ${outsidersInScene.join(', ')}，当前角色切勿透露此秘密]`;
             }

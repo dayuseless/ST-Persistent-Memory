@@ -271,9 +271,13 @@ export async function testCustomApiConnection(overrideSettings = null) {
 
         if (!res.ok) {
             const errBody = await res.text().catch(() => '');
+            let errText = `HTTP ${res.status} (${res.statusText}): ${errBody.slice(0, 160)}`;
+            if (res.status === 401) {
+                errText += '\n[提示: 认证失败/API Key 无效。若酒馆主会话已配置好该模型，建议直接关闭“启用独立提炼 API”，插件将通过酒馆代理自动复用主会话，无需输入 Key！]';
+            }
             return {
                 success: false,
-                error: `HTTP ${res.status} (${res.statusText}): ${errBody.slice(0, 160)}`
+                error: errText
             };
         }
 

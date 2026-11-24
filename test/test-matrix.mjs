@@ -103,7 +103,8 @@ import {
     normalizeAndValidateMemory,
     checkAclEscalation,
     recordAclAudit,
-    canRecipientAccessMemory
+    canRecipientAccessMemory,
+    resolveCanonicalParticipant
 } from '../src/acl.js';
 
 import {
@@ -9113,6 +9114,83 @@ Intermediate analysis details...
             clearStateCache();
             loadCurrentState();
         }
+    });
+
+    // ─────────────────────────────────────────────────────────────
+    // T148: 会话参与者别名消歧与角色卡前缀包含 ACL 准入与 POV 准出闭环 (P1/P2 闭环)
+    // ─────────────────────────────────────────────────────────────
+    test('T148: 会话参与者别名消歧与角色卡前缀包含 ACL 准入与 POV 准出闭环 (解决柳如烟/拜金表姐柳如烟误拦截)', () => {
+        const participants = new Set(['玩家', '拜金表姐柳如烟']);
+        const opts = { userName: '玩家' };
+
+        // 1. resolveCanonicalParticipant 核心消歧能力
+        assert.strictEqual(resolveCanonicalParticipant('柳如烟', participants, opts), '拜金表姐柳如烟', '子串角色名应映射至完整卡片名');
+        assert.strictEqual(resolveCanonicalParticipant('{{user}}', participants, opts), '玩家', '{{user}} 占位符应映射至玩家名');
+        assert.strictEqual(resolveCanonicalParticipant('玩家', participants, opts), '玩家', '玩家名全等匹配');
+        assert.strictEqual(resolveCanonicalParticipant('【女仆】艾米莉', new Set(['玩家', '艾米莉']), opts), '艾米莉', '装饰符应自动清洗匹配');
+        assert.strictEqual(resolveCanonicalParticipant('路人甲', participants, opts), null, '会话外部无关角色应返回 null');
+
+        // 2. 准入验证 (Ingress ACL): validateMemoryAcl
+        // 2.1 角色私密记忆中，提取的 character: "柳如烟" 应成功规范化并通过
+        const privCand = {
+            scope: 'character',
+            character: '柳如烟',
+            content: '私密日记条目'
+        };
+        const privRes = validateMemoryAcl(privCand, participants, opts);
+        assert.strictEqual(privRes.allowed, true, '柳如烟应被判定为合法归属');
+        assert.strictEqual(privRes.normalizedCharacter, '拜金表姐柳如烟', '私密记忆归属应自动规范化为权威角色全名');
+
+        // 2.2 共享机密记忆中，known_by: ["{{user}}", "柳如烟"] 应成功通过
+        const sharedCand = {
+            scope: 'shared',
+            known_by: ['{{user}}', '柳如烟'],
+            content: '共同秘密'
+        };
+        const sharedRes = validateMemoryAcl(sharedCand, participants, opts);
+        assert.strictEqual(sharedRes.allowed, true, '共享机密参与者应全部合法通过');
+        assert.deepStrictEqual(sharedRes.normalizedKnownBy, ['玩家', '拜金表姐柳如烟'], '知情者列表应规范化为权威名单');
+
+        // 2.3 恶意/无关角色入侵：依然坚决拦截
+        const rogueCand = {
+            scope: 'character',
+            character: '完全无关陌生人',
+            content: '试图注入记忆'
+        };
+        const rogueRes = validateMemoryAcl(rogueCand, participants, opts);
+        assert.strictEqual(rogueRes.allowed, false, '无关角色私密记忆必须被拦截');
+        assert.strictEqual(rogueRes.code, 'UNAUTHORIZED_CHAR');
+
+        // 3. 准出验证 (Egress POV Routing): canRecipientAccessMemory
+        const privMem = {
+            id: 'mem-test-alias-priv',
+            scope: 'character',
+            character: '拜金表姐柳如烟',
+            content: '拜金表姐的真实心声'
+        };
+        // 3.1 生成主体为 short name "柳如烟" 时，有权访问 "拜金表姐柳如烟" 的私密记忆
+        const povResShort = canRecipientAccessMemory(privMem, '柳如烟', ['柳如烟', '玩家'], opts);
+        assert.strictEqual(povResShort.allowed, true, '短名生成主体应有权访问长名私密记忆');
+
+        // 3.2 记忆存储为 short name，生成主体为 full name 时
+        const privMemShort = {
+            id: 'mem-test-alias-short',
+            scope: 'character',
+            character: '柳如烟',
+            content: '心声'
+        };
+        const povResFull = canRecipientAccessMemory(privMemShort, '拜金表姐柳如烟', ['拜金表姐柳如烟', '玩家'], opts);
+        assert.strictEqual(povResFull.allowed, true, '长名生成主体应有权访问短名私密记忆');
+
+        // 3.3 共享记忆知情者列表匹配
+        const sharedMem = {
+            id: 'mem-test-alias-shared',
+            scope: 'shared',
+            known_by: ['玩家', '柳如烟'],
+            content: '两人的小秘密'
+        };
+        const sharedPovRes = canRecipientAccessMemory(sharedMem, '拜金表姐柳如烟', ['拜金表姐柳如烟', '玩家'], opts);
+        assert.strictEqual(sharedPovRes.allowed, true, '共享记忆知情者模糊包含应成功放行');
     });
 
     console.log(`\n======================================================`);
