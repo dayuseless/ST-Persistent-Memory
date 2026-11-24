@@ -296,7 +296,12 @@ export async function triggerBacklogDigest(options = {}) {
             const rawPayload = cleanAndParseJson(response);
 
             if (!rawPayload) {
-                console.warn(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1} 模型返回无法解析为有效 JSON (可能因上下文膨胀或截断)，跳过本批`);
+                const isRefusal = /cannot fulfill|safety policy|content policy|adult roleplay|explicit|as an ai/i.test(response);
+                if (isRefusal) {
+                    console.warn(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1} 模型因安全审查拒绝处理 (NSFW/成人内容拦截)，已跳过本批`);
+                } else {
+                    console.warn(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1} 模型返回无法解析为有效 JSON (可能因上下文膨胀或截断)，跳过本批`);
+                }
                 continue;
             }
 

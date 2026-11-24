@@ -159,7 +159,11 @@ export function cleanAndParseJson(raw) {
     // 3. 定位最外层的 JSON 对象边界
     const firstBrace = text.indexOf('{');
     if (firstBrace === -1) {
-        console.warn(`[${MODULE_NAME}] 未能在模型回复中找到合法的 JSON 起始括号:`, raw.slice(0, 200));
+        if (/cannot fulfill|safety policy|content policy|adult roleplay|explicit|as an ai/i.test(raw)) {
+            console.warn(`[${MODULE_NAME}] [模型安全审查拦截] 大模型因内容安全审查拒绝处理文本:`, raw.slice(0, 160));
+        } else {
+            console.warn(`[${MODULE_NAME}] 未能在模型回复中找到合法的 JSON 起始括号:`, raw.slice(0, 200));
+        }
         return null;
     }
 
