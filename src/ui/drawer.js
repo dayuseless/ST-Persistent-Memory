@@ -374,6 +374,21 @@ export function renderNativeDrawerContent(onToggleHUD, onRenderPanel) {
             </div>
 
             <div class="pm-input-row pm-mb-8">
+                <label class="pm-input-label">提炼通道与运行状态：</label>
+                <div class="pm-status-box" style="font-size: 11px;">
+                    ${settings.useCustomApi
+                        ? `<span style="color: #2563eb; font-weight: 600;"><i class="fa-solid fa-cloud"></i> 独立 API 模式</span> (${escapeHtml(settings.customApiModel || '默认模型')})`
+                        : `<span style="color: #059669; font-weight: 600;"><i class="fa-solid fa-shield-halved"></i> 酒馆原生代理</span> (免 Key 极速模式，支持推理模型)`}
+                    ${state.last_digest_provider ? `
+                    <div style="color: #64748b; margin-top: 4px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+                        <span>上次实际通道:</span>
+                        <b>${state.last_digest_provider === 'custom_api_proxy' ? '独立 API (后端代理转发)' : (state.last_digest_provider === 'custom_api_direct' ? '独立 API (前端直连)' : (state.last_digest_provider === 'tavern_generateRaw' ? '酒馆原生 generateRaw' : (state.last_digest_provider === 'tavern_generateQuietPrompt' ? '酒馆原生 generateQuietPrompt' : escapeHtml(state.last_digest_provider))))}</b>
+                        ${state.last_digest_fallback_reason ? `<span style="color: #d97706; background: rgba(245, 158, 11, 0.1); border-radius: 4px; padding: 1px 4px;" title="${escapeHtml(state.last_digest_fallback_reason)}"><i class="fa-solid fa-triangle-exclamation"></i> 自动降级兜底生效</span>` : ''}
+                    </div>` : ''}
+                </div>
+            </div>
+
+            <div class="pm-input-row pm-mb-8">
                 <label class="pm-input-label">最新提炼动态：</label>
                 <div class="pm-status-box">
                     ${escapeHtml(state.last_digest_summary || '尚未执行提炼')} ${state.last_digest_time ? `<span style="color: #64748b; font-weight: 400;">(${state.last_digest_time})</span>` : ''}
@@ -585,12 +600,12 @@ export function renderNativeDrawerContent(onToggleHUD, onRenderPanel) {
         syncNativeInputs();
         if (count > 0) {
             if (!conf.key) {
-                window.toastr?.success?.(`已同步酒馆配置 (端点: ${conf.url || '默认'}, 模型: ${conf.model || '未变'})。\n提示：若酒馆将 Key 保存在服务端未暴露，可直接保持“启用独立提炼 API”关闭，插件将通过酒馆代理自动复用！`, '持续记忆', { timeOut: 8000 });
+                window.toastr?.info?.(`已同步酒馆配置 (来源: ${conf.source || '主会话'}, 模型: ${conf.model || '未变'})。\n\n【关键提示】酒馆默认将 API Key 保存在服务端秘密库中。若您正在使用 DeepSeek/Claude 等主模型，请直接保持【启用独立提炼 API】处于关闭状态，插件将全自动免 Key 稳定复用，无跨域限制且永不报错！`, '持续记忆', { timeOut: 9000 });
             } else {
                 window.toastr?.success?.(`已同步酒馆配置 (端点: ${conf.url || '未变'}, 模型: ${conf.model || '未变'})`, '持续记忆');
             }
         } else {
-            window.toastr?.info?.('未能从酒馆连接设置读取到有效 API 配置。\n提示：若酒馆主会话已正常连通，可直接关闭“启用独立提炼 API”，插件将全自动复用主连接！', '持续记忆', { timeOut: 7000 });
+            window.toastr?.info?.('未能从酒馆连接设置读取到有效 API 配置。\n\n提示：若酒馆主会话已正常连通，可直接关闭“启用独立提炼 API”，插件将全自动免 Key 复用主连接！', '持续记忆', { timeOut: 8000 });
         }
     });
 
@@ -605,16 +620,33 @@ export function renderNativeDrawerContent(onToggleHUD, onRenderPanel) {
         if (res.success) {
             if (resEl) {
                 resEl.style.color = '#34d399';
-                resEl.innerHTML = `<i class="fa-solid fa-check"></i> 连通正常 (${res.latency}ms)`;
+                const viaText = res.via === 'proxy' ? ' (后端代理)' : '';
+                resEl.innerHTML = `<i class="fa-solid fa-check"></i> 连通正常 (${res.latency}ms)${viaText}`;
             }
             window.toastr?.success?.(`API 连接成功！延时 ${res.latency}ms，模型: ${res.model}`, '持续记忆');
         } else {
             if (resEl) {
                 resEl.style.color = '#f87171';
-                const shortErr = res.isCors ? '跨域限制 (CORS)' : escapeHtml(res.error).slice(0, 30);
+                let shortErr = '';
+                if (res.isAuthError) {
+                    shortErr = '认证失败 (401: Key 无效)';
+                } else if (res.isCors) {
+                    shortErr = '跨域限制 (CORS)';
+                } else {
+                    shortErr = escapeHtml(res.error).slice(0, 30);
+                }
                 resEl.innerHTML = `<i class="fa-solid fa-xmark"></i> 失败: ${shortErr}`;
             }
-            window.toastr?.error?.(res.error, res.isCors ? 'API 跨域限制 (CORS)' : 'API 连接失败', { timeOut: res.isCors ? 10000 : 5000 });
+            let title = 'API 连接失败';
+            let timeOut = 6000;
+            if (res.isAuthError) {
+                title = 'API 认证失败 (HTTP 401)';
+                timeOut = 12000;
+            } else if (res.isCors) {
+                title = 'API 跨域限制 (CORS)';
+                timeOut = 12000;
+            }
+            window.toastr?.error?.(res.error, title, { timeOut });
         }
     });
 

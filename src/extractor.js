@@ -6,7 +6,7 @@
 import { MODULE_NAME, MEMORY_TYPES, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_SCOPE } from './config.js';
 import { getState, getSettings, saveCurrentState, batchUpdate, getActiveWorldBookInfo, applyInactivitySleep } from './state.js';
 import { getContextParticipants, validateMemoryAcl, normalizeAndValidateMemory, checkAclEscalation, recordAclAudit, resolveCanonicalParticipant } from './acl.js';
-import { withTimeout, executeDigestRequest, testCustomApiConnection, DIGEST_REQUEST_TIMEOUT_MS, TEST_CONNECTION_TIMEOUT_MS } from './api.js';
+import { withTimeout, executeDigestRequest, testCustomApiConnection, getLastDigestExecutionInfo, DIGEST_REQUEST_TIMEOUT_MS, TEST_CONNECTION_TIMEOUT_MS } from './api.js';
 import {
     stripThinkingTags,
     repairTruncatedJson,
@@ -80,6 +80,7 @@ export {
     withTimeout,
     testCustomApiConnection,
     executeDigestRequest,
+    getLastDigestExecutionInfo,
     DIGEST_REQUEST_TIMEOUT_MS,
     TEST_CONNECTION_TIMEOUT_MS,
     buildConsolidationCandidateGroups,
@@ -301,6 +302,8 @@ export async function triggerAsyncDigest(force = false) {
             return { success: false, error: parseErr };
         }
 
+        const execInfo = getLastDigestExecutionInfo();
+
         // 检查是否为模型输出的良性“无变化/空摘要”轮次
         if (isQuietDigestPayload(rawPayload)) {
             const quietSummary = unwrapJsonPayload(rawPayload)?.summary || '情境平稳，本轮对话无关键新记忆沉淀';
@@ -309,6 +312,11 @@ export async function triggerAsyncDigest(force = false) {
                 currentState.last_digest_time = new Date().toLocaleTimeString();
                 currentState.last_digest_summary = quietSummary;
                 currentState.last_digest_error = null;
+                if (execInfo.provider) {
+                    currentState.last_digest_provider = execInfo.provider;
+                    currentState.last_digest_model = execInfo.model;
+                    currentState.last_digest_fallback_reason = execInfo.fallbackReason;
+                }
                 // 执行超期未激活记忆自动沉睡巡检 (同周期原子落盘)
                 applyInactivitySleep(currentTurn, settings);
             });
@@ -326,6 +334,11 @@ export async function triggerAsyncDigest(force = false) {
                 currentState.last_digest_time = new Date().toLocaleTimeString();
                 currentState.last_digest_summary = summary;
                 currentState.last_digest_error = null;
+                if (execInfo.provider) {
+                    currentState.last_digest_provider = execInfo.provider;
+                    currentState.last_digest_model = execInfo.model;
+                    currentState.last_digest_fallback_reason = execInfo.fallbackReason;
+                }
                 // 执行超期未激活记忆自动沉睡巡检 (同周期原子落盘)
                 applyInactivitySleep(currentTurn, settings);
             });
