@@ -697,3 +697,121 @@ test('T171: superseded_by 有值但 lifecycle 仍为 active 的脏数据 → 不
 
     state.memories = [];
 }, 171);
+
+test('T172: 注入按事实发生的楼层正序排列（常驻在前、场景条目按时间线合并）', () => {
+    updateSettings({ enabled: true, mode: 'async', maxTotalMemoryTokens: 1200, maxPinnedCount: 5, maxTriggeredCount: 10, maxWarmCount: 3 });
+    mockContext.chatId = 'chat_t172_floor_order';
+    mockContext.chatMetadata = {};
+    mockContext.chat = [
+        { is_user: true, mes: '我们继续在山谷里探险吧' },
+        { is_user: false, name: '角色A', mes: '好，沿着溪流往北走。' }
+    ];
+    clearStateCache();
+
+    batchUpdate(() => {
+        const s = getState();
+        s.scene = { location: '神秘山谷', time: '午后', in_scene_characters: ['角色A', '玩家'] };
+        s.memories = [
+            { id: 'mem_f_12', type: 'fact', content: '第12层：队伍在溪谷尽头发现残破的祭坛', trigger_keys: ['探险'], scope: 'world', status: MEMORY_STATUS.TRIGGERED, lifecycle: MEMORY_LIFECYCLE.ACTIVE, floor: 12 },
+            { id: 'mem_f_03', type: 'fact', content: '第3层：队伍在谷口遇见了守林的老人', trigger_keys: ['探险'], scope: 'world', status: MEMORY_STATUS.TRIGGERED, lifecycle: MEMORY_LIFECYCLE.ACTIVE, floor: 3 },
+            { id: 'mem_f_07', type: 'fact', content: '第7层：溪水突然变得浑浊发黑', trigger_keys: ['探险'], scope: 'world', status: MEMORY_STATUS.TRIGGERED, lifecycle: MEMORY_LIFECYCLE.ACTIVE, floor: 7 },
+            { id: 'mem_p_09', type: 'fact', content: '常驻A（第9层设定）', scope: 'world', status: MEMORY_STATUS.PINNED, lifecycle: MEMORY_LIFECYCLE.ACTIVE, floor: 9 },
+            { id: 'mem_p_02', type: 'fact', content: '常驻B（第2层设定）', scope: 'world', status: MEMORY_STATUS.PINNED, lifecycle: MEMORY_LIFECYCLE.ACTIVE, floor: 2 }
+        ];
+    });
+
+    const text = buildAndInjectMemoryPrompt();
+    const i2 = text.indexOf('常驻B（第2层设定）');
+    const i9 = text.indexOf('常驻A（第9层设定）');
+    const f3 = text.indexOf('第3层：队伍在谷口遇见了守林的老人');
+    const f7 = text.indexOf('第7层：溪水突然变得浑浊发黑');
+    const f12 = text.indexOf('第12层：队伍在溪谷尽头发现残破的祭坛');
+
+    assert.ok(i2 > -1 && i9 > -1 && f3 > -1 && f7 > -1 && f12 > -1, '全部条目都应被注入');
+    assert.ok(i2 < i9, '常驻块内部按楼层正序：第2层在前');
+    assert.ok(i9 < f3, '常驻块整体排在场景条目之前');
+    assert.ok(f3 < f7 && f7 < f12, `场景条目必须按发生楼层正序注入，实际序: ${[f3, f7, f12].join('/')}`);
+
+    getState().memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 172);
+
+test('T173: 缓冲层接住被动态名额挤下来的余温条目，超窗的不进缓冲', () => {
+    updateSettings({
+        enabled: true,
+        mode: 'async',
+        maxTotalMemoryTokens: 1200,
+        maxTriggeredCount: 2,
+        maxWarmCount: 3,
+        maxPinnedCount: 0,
+        warmWindowTurns: 6
+    });
+    mockContext.chatId = 'chat_t173_warm';
+    mockContext.chatMetadata = {};
+    // 10 条非用户消息 → currentTurn = 10
+    mockContext.chat = [{ is_user: true, mes: '我们继续探索这座山谷的探险' }];
+    for (let i = 0; i < 10; i++) mockContext.chat.push({ is_user: false, name: '角色A', mes: `第${i}句：探险继续，沿着山谷往前走。` });
+    clearStateCache();
+
+    batchUpdate(() => {
+        const s = getState();
+        s.scene = { location: '神秘山谷', in_scene_characters: ['角色A', '玩家'], time: '午后' };
+        s.memories = [];
+        // 6 条"刚热过"（9 层前激活过，仍在 6 层余温窗口内）
+        for (let i = 1; i <= 6; i++) {
+            s.memories.push({
+                id: `mem_warm_${i}`,
+                type: 'fact',
+                content: `探险途中记下的第${i}条见闻，与山谷有关`,
+                trigger_keys: ['探险'],
+                scope: 'world',
+                status: MEMORY_STATUS.TRIGGERED,
+                lifecycle: MEMORY_LIFECYCLE.ACTIVE,
+                floor: i,
+                last_activated_floor: 9
+            });
+        }
+        // 2 条早已超出余温窗口（第1层激活过）
+        for (let i = 1; i <= 2; i++) {
+            s.memories.push({
+                id: `mem_cold_${i}`,
+                type: 'fact',
+                content: `很旧的见闻${i}，同样提到山谷探险`,
+                trigger_keys: ['探险'],
+                scope: 'world',
+                status: MEMORY_STATUS.TRIGGERED,
+                lifecycle: MEMORY_LIFECYCLE.ACTIVE,
+                floor: 0,
+                last_activated_floor: 1
+            });
+        }
+    });
+
+    const text = buildAndInjectMemoryPrompt();
+    const snapshot = getLastInjectionSnapshot(false);
+    const recalled = snapshot.recalledMemories || [];
+    const suppressed = snapshot.suppressedMemories || [];
+
+    const dynamicCount = recalled.filter(r => r.reason.includes('动态匹配激活')).length;
+    const warmCount = recalled.filter(r => r.reason.includes('缓冲层')).length;
+    assert.strictEqual(dynamicCount, 2, `动态名额应严格为 2，实际 ${dynamicCount}`);
+    assert.strictEqual(warmCount, 3, `缓冲层应接住 3 条余温条目，实际 ${warmCount}`);
+
+    const warmIds = recalled.filter(r => r.reason.includes('缓冲层')).map(r => r.id);
+    assert.ok(warmIds.every(id => id.startsWith('mem_warm_')), '缓冲层只接纳窗口内的条目');
+    assert.ok(!warmIds.some(id => id.startsWith('mem_cold_')), '超窗旧条目不得进入缓冲层');
+
+    const warmFull = suppressed.filter(s => (s.reason || '').includes('缓冲层已满'));
+    assert.ok(warmFull.length >= 1, '窗口内但缓冲名额已满的条目要给出明确压制理由');
+    const outOfWindow = suppressed.filter(s => (s.reason || '').includes('余温窗口'));
+    assert.ok(outOfWindow.length >= 1, '超窗条目压制理由必须点明超出余温窗口');
+
+    // 注入正文里不应出现超窗条目
+    assert.ok(!text.includes('很旧的见闻1'), '超窗旧条目不得注入');
+
+    getState().memories = [];
+    updateSettings({ maxTriggeredCount: 5, maxWarmCount: 3, maxPinnedCount: 5, maxTotalMemoryTokens: 450 });
+    clearStateCache();
+    loadCurrentState();
+}, 173);

@@ -6,7 +6,7 @@
  * 3. 私密/共享记忆权限范围变更预警与防越权二次确认 (Escalation Guard)
  * 4. 详细与高级参数设置模态面板 (showAdvancedSettingsModal，支持详细调优与一键恢复默认)
  *
- * @version 0.1.57
+ * @version 0.1.58
  */
 
 import { MEMORY_SCOPE, DEFAULT_SETTINGS } from '../config.js';
@@ -299,6 +299,16 @@ export function showAdvancedSettingsModal(options = {}) {
                             <div class="pm-input-row">
                                 <label class="pm-input-label">激活记忆上限 (条):</label>
                                 <input type="number" id="pm-adv-max-triggered" class="pm-input" min="1" max="30" value="${settings.maxTriggeredCount || 5}">
+                            </div>
+                        </div>
+                        <div class="pm-grid-2col">
+                            <div class="pm-input-row">
+                                <label class="pm-input-label">缓冲层上限 (条，0=关闭):</label>
+                                <input type="number" id="pm-adv-max-warm" class="pm-input" min="0" max="10" value="${settings.maxWarmCount ?? 3}">
+                            </div>
+                            <div class="pm-input-row">
+                                <label class="pm-input-label">缓冲余温窗口 (轮):</label>
+                                <input type="number" id="pm-adv-warm-window" class="pm-input" min="1" max="30" value="${settings.warmWindowTurns || 6}">
                             </div>
                         </div>
                     </div>
@@ -613,6 +623,8 @@ export function showAdvancedSettingsModal(options = {}) {
         setVal('#pm-adv-tokens', DEFAULT_SETTINGS.maxTotalMemoryTokens);
         setVal('#pm-adv-max-pinned', DEFAULT_SETTINGS.maxPinnedCount);
         setVal('#pm-adv-max-triggered', DEFAULT_SETTINGS.maxTriggeredCount);
+        setVal('#pm-adv-max-warm', DEFAULT_SETTINGS.maxWarmCount);
+        setVal('#pm-adv-warm-window', DEFAULT_SETTINGS.warmWindowTurns);
 
         setVal('#pm-adv-inject-pos', String(DEFAULT_SETTINGS.injectionPosition));
         setVal('#pm-adv-inject-depth', DEFAULT_SETTINGS.injectionDepth);
@@ -656,6 +668,9 @@ export function showAdvancedSettingsModal(options = {}) {
         const maxTotalMemoryTokens = Math.max(150, Math.min(2500, parseInt(modalEl.querySelector('#pm-adv-tokens')?.value) || 450));
         const maxPinnedCount = Math.max(1, Math.min(15, parseInt(modalEl.querySelector('#pm-adv-max-pinned')?.value) || 5));
         const maxTriggeredCount = Math.max(1, Math.min(30, parseInt(modalEl.querySelector('#pm-adv-max-triggered')?.value) || 5));
+        const rawMaxWarm = parseInt(modalEl.querySelector('#pm-adv-max-warm')?.value);
+        const maxWarmCount = isNaN(rawMaxWarm) ? 3 : Math.max(0, Math.min(10, rawMaxWarm));
+        const warmWindowTurns = Math.max(1, Math.min(30, parseInt(modalEl.querySelector('#pm-adv-warm-window')?.value) || 6));
 
         const rawPos = parseInt(modalEl.querySelector('#pm-adv-inject-pos')?.value);
         const injectionPosition = !isNaN(rawPos) ? rawPos : 1;
@@ -701,6 +716,8 @@ export function showAdvancedSettingsModal(options = {}) {
             maxTotalMemoryTokens,
             maxPinnedCount,
             maxTriggeredCount,
+            maxWarmCount,
+            warmWindowTurns,
             injectionPosition,
             injectionDepth,
             injectionTemplate,

@@ -1,5 +1,5 @@
 /**
- * 注入引擎 (v0.1.57)
+ * 注入引擎 (v0.1.58)
  * 严格落实：
  * 1. P0 统一 ACL 准出端 (Egress) 访问控制与 POV 知情范围路由
  * 2. P1-01 角色级知情范围严格路由 (生成主体 POV 与现场角色集合严格解耦)
@@ -590,7 +590,13 @@ export function buildAndInjectMemoryPrompt(options = {}) {
         : Math.max(5, autoScaledPinned);
     const selectedPinnedItems = [];
 
-    pinnedCandidates.sort((a, b) => new Date(b.mem.updated_at || 0) - new Date(a.mem.updated_at || 0));
+    // 常驻项按"事实发生的楼层"正序（早发生的在前），旧数据缺 floor 的退回更新时间
+    pinnedCandidates.sort((a, b) => {
+        const fa = Number(a.mem.floor) || 0;
+        const fb = Number(b.mem.floor) || 0;
+        if (fa !== fb) return fa - fb;
+        return new Date(b.mem.updated_at || 0) - new Date(a.mem.updated_at || 0);
+    });
 
     for (const item of pinnedCandidates) {
         if (selectedPinnedItems.length >= maxPinned) {
@@ -617,16 +623,22 @@ export function buildAndInjectMemoryPrompt(options = {}) {
         ? configuredMaxTriggered
         : Math.max(5, autoScaledTriggered);
     const selectedTriggeredItems = [];
+    const overflowCandidates = [];
     let hasMemoryStateMutated = false;
 
+    // 同分时按事实发生楼层正序：叙述上早发生的事实排在前面
     triggeredCandidates.sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score;
+        const fa = Number(a.mem.floor) || 0;
+        const fb = Number(b.mem.floor) || 0;
+        if (fa !== fb) return fa - fb;
         return new Date(b.mem.updated_at || 0) - new Date(a.mem.updated_at || 0);
     });
 
     for (const item of triggeredCandidates) {
         if (selectedTriggeredItems.length >= maxTriggered) {
-            suppressedCandidates.push({ mem: item.mem, reason: `超出动态激活条数上限 (已达 ${maxTriggered} 条)`, score: item.score });
+            // 先不发落：可能被缓冲层接住，剩下的才记入压制诊断
+            overflowCandidates.push(item);
             continue;
         }
         const requiredTokens = item.tokens + (memorySectionReserved ? 0 : memorySectionHeaderTokens);
@@ -656,13 +668,73 @@ export function buildAndInjectMemoryPrompt(options = {}) {
     }
     const selectedTriggeredLines = selectedTriggeredItems.map(item => item.line);
 
+    // 6.5 缓冲层装载 (Warm Buffer)：本轮相关度够、但被动态名额挤下来的条目
+    // 语义：仍然"能触发"，但不占用动态名额、也不刷新激活楼层（自然老化后回落到休眠候选）
+    const configuredMaxWarm = Number(settings.maxWarmCount);
+    const maxWarm = (Number.isFinite(configuredMaxWarm) && configuredMaxWarm >= 0)
+        ? configuredMaxWarm
+        : 3;
+    const configuredWarmWindow = Number(settings.warmWindowTurns);
+    const warmWindow = (Number.isFinite(configuredWarmWindow) && configuredWarmWindow > 0)
+        ? configuredWarmWindow
+        : 6;
+
+    const selectedWarmItems = [];
+    if (maxWarm > 0 && overflowCandidates.length > 0) {
+        const warmPool = overflowCandidates.filter(item => {
+            if (item.wasArchived) return false; // 沉睡条目不进缓冲，唤醒仍走动态门槛
+            const lastFloor = Number(item.mem.last_activated_floor);
+            if (!Number.isInteger(lastFloor) || lastFloor <= 0) return false;
+            return (currentTurn - lastFloor) <= warmWindow;
+        });
+        // 越近热过的越靠前：缓冲是"余温"，不是随机替补
+        warmPool.sort((a, b) => (Number(b.mem.last_activated_floor) || 0) - (Number(a.mem.last_activated_floor) || 0));
+
+        for (const item of warmPool) {
+            if (selectedWarmItems.length >= maxWarm) break;
+            const requiredTokens = item.tokens + (memorySectionReserved ? 0 : memorySectionHeaderTokens);
+            if (remainingTokens >= requiredTokens) {
+                selectedWarmItems.push(item);
+                remainingTokens -= requiredTokens;
+                memorySectionReserved = true;
+            }
+        }
+    }
+
+    // 没被缓冲接住的溢出项才记入压制诊断（理由要说明是"名额"还是"余温过期"）
+    const warmSelectedIds = new Set(selectedWarmItems.map(item => item.mem.id));
+    for (const item of overflowCandidates) {
+        if (warmSelectedIds.has(item.mem.id)) continue;
+        const lastFloor = Number(item.mem.last_activated_floor);
+        const isFresh = Number.isInteger(lastFloor) && lastFloor > 0 && (currentTurn - lastFloor) <= warmWindow;
+        suppressedCandidates.push({
+            mem: item.mem,
+            reason: isFresh
+                ? `超出动态激活条数上限 (已达 ${maxTriggered} 条)，且缓冲层已满 (${maxWarm} 条)`
+                : `超出动态激活条数上限 (已达 ${maxTriggered} 条)，且已超出缓冲余温窗口 (${warmWindow} 层)`,
+            fix: maxWarm === 0
+                ? '缓冲层被关闭（maxWarmCount=0）：调高它，或把这条设为常驻'
+                : '若这条必须稳定出现，置顶为常驻（PINNED）',
+            score: item.score
+        });
+    }
+    const selectedWarmLines = selectedWarmItems.map(item => item.line);
+
     if (hasMemoryStateMutated && !isDryRun) {
         saveCurrentState();
     }
 
     // 7. 组装记忆条目文本
+    // 顺序：常驻（按发生楼层正序）→ 场景相关条目（缓冲 + 动态合并后按发生楼层正序）
+    // 这样模型读到的是"这条事实什么时候发生的"时间线，而不是打分排名
     const memLines = [];
-    const allSelectedMemLines = [...selectedPinnedLines, ...selectedTriggeredLines];
+    const orderedActiveItems = [...selectedWarmItems, ...selectedTriggeredItems].sort((a, b) => {
+        const fa = Number(a.mem.floor) || 0;
+        const fb = Number(b.mem.floor) || 0;
+        if (fa !== fb) return fa - fb;
+        return String(a.mem.created_at || '').localeCompare(String(b.mem.created_at || ''));
+    });
+    const allSelectedMemLines = [...selectedPinnedLines, ...orderedActiveItems.map(item => item.line)];
     if (allSelectedMemLines.length > 0) {
         if (envelope.memSectionHeader) memLines.push(envelope.memSectionHeader);
         memLines.push(...allSelectedMemLines);
@@ -806,6 +878,20 @@ export function buildAndInjectMemoryPrompt(options = {}) {
                 semanticScore: item.semanticScore,
                 lexicalScore: item.lexicalScore,
                 fusionMethod: item.fusionMethod || (isRrfMode ? 'rrf' : 'linear')
+            })),
+            ...selectedWarmItems.map(item => ({
+                id: item.mem.id,
+                content: item.mem.content,
+                type: item.mem.type,
+                scope: item.mem.scope,
+                character: item.mem.character,
+                known_by: item.mem.known_by,
+                status: item.mem.status,
+                tokens: item.tokens,
+                extraWarning: item.extraWarning || '',
+                reason: `缓冲层 (Warm, 最近激活第 ${item.mem.last_activated_floor} 层)`,
+                score: item.score,
+                fusionMethod: item.fusionMethod || (isRrfMode ? 'rrf' : 'linear')
             }))
         ],
         suppressedMemories: suppressedCandidates.map(item => ({
@@ -829,7 +915,7 @@ export function buildAndInjectMemoryPrompt(options = {}) {
         console.log(`[${MODULE_NAME}] [Injector] 成功注入提示词 (模式: ${settings.mode}, 位置: ${position === 0 ? 'System Prompt' : 'In-Chat @ 深度 ' + depth}, 长度: ${fullPromptBlock.length} 字符, 伴随协议: ${syncProtocol ? '已包含' : '未开启'})`);
 
         if (settings.logVerbose) {
-            console.log(`[${INJECT_KEY}] 预算控制：注入 L0 快照 (~${sceneTokenCost} tok, 硬上限 ${maxSceneTokens}) + ${selectedPinnedLines.length} 条常驻 + ${selectedTriggeredLines.length} 条激活记忆，结余预算 ~${remainingTokens} tok`);
+            console.log(`[${INJECT_KEY}] 预算控制：注入 L0 快照 (~${sceneTokenCost} tok, 硬上限 ${maxSceneTokens}) + ${selectedPinnedLines.length} 条常驻 + ${selectedTriggeredLines.length} 条激活记忆 + ${selectedWarmLines.length} 条缓冲，结余预算 ~${remainingTokens} tok`);
         }
     }
 

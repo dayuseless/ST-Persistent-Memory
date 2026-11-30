@@ -1,8 +1,8 @@
 /**
- * 持续记忆插件配置与常量定义 (v0.1.57)
+ * 持续记忆插件配置与常量定义 (v0.1.58)
  */
 
-export const EXTENSION_VERSION = '0.1.57';
+export const EXTENSION_VERSION = '0.1.58';
 export const MODULE_NAME = 'st_persistent_memory';
 export const INJECT_KEY = 'PERSISTENT_MEMORY_INJECT';
 
@@ -107,6 +107,8 @@ export const DEFAULT_SETTINGS = {
     maxTotalMemoryTokens: 450, // 注入总 Token 预算上限 (防止挤占对话窗口)
     maxPinnedCount: 5,         // 常驻记忆最大条数保护
     maxTriggeredCount: 5,      // 激活记忆最大条数保护
+    maxWarmCount: 3,           // 缓冲层最大条数（被动态名额挤下来的"余温"条目，0 = 关闭缓冲层）
+    warmWindowTurns: 6,        // 缓冲层余温窗口：最近激活楼层距今不超过多少轮才留在缓冲里
     logVerbose: true,          // 控制台详细调试日志
 
     // 独立提炼 API (自定义兼容 OpenAI 格式，彻底隔离主会话与历史思维链)

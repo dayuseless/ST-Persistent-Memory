@@ -20,27 +20,27 @@ import { EXTENSION_VERSION } from '../../src/config.js';
 
 useSuite('packaging');
 
-test('T71: 全工程版本标识严格一致性核验 (manifest, config, package, index 与各模块头部统一为 0.1.57)', () => {
+test('T71: 全工程版本标识严格一致性核验 (manifest, config, package, index 与各模块头部统一为 0.1.58)', () => {
     const currentFile = fileURLToPath(import.meta.url);
     const rootDir = path.resolve(path.dirname(currentFile), '../../');
 
     // 1. manifest.json
     const manifestPath = path.join(rootDir, 'manifest.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    assert.strictEqual(manifest.version, '0.1.57', 'manifest.json 版本号应为 0.1.57');
+    assert.strictEqual(manifest.version, '0.1.58', 'manifest.json 版本号应为 0.1.58');
 
     // 2. src/config.js
-    assert.strictEqual(EXTENSION_VERSION, '0.1.57', 'config.js EXTENSION_VERSION 应为 0.1.57');
+    assert.strictEqual(EXTENSION_VERSION, '0.1.58', 'config.js EXTENSION_VERSION 应为 0.1.58');
 
     // 3. package.json
     const pkgPath = path.join(rootDir, 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-    assert.strictEqual(pkg.version, '0.1.57', 'package.json 版本号应为 0.1.57');
+    assert.strictEqual(pkg.version, '0.1.58', 'package.json 版本号应为 0.1.58');
 
     // 4. index.js
     const indexPath = path.join(rootDir, 'index.js');
     const indexContent = fs.readFileSync(indexPath, 'utf8');
-    assert.ok(indexContent.includes('v0.1.57'), 'index.js 头部必须标注 v0.1.57');
+    assert.ok(indexContent.includes('v0.1.58'), 'index.js 头部必须标注 v0.1.58');
     assert.ok(!indexContent.includes('v0.1.49'), 'index.js 严禁残留旧版本 v0.1.49 版本头');
 
     // 5. 各核心模块头部注释版本检查 (18 个核心模块 + 6 个 UI 子模块 = 24 个模块)
@@ -76,8 +76,8 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
         const content = fs.readFileSync(filePath, 'utf8');
         const first10Lines = content.split('\n').slice(0, 10).join('\n');
         assert.ok(
-            first10Lines.includes('v0.1.57') || first10Lines.includes('0.1.57'),
-            `${relPath} 头部注释必须包含 0.1.57 版本标识`
+            first10Lines.includes('v0.1.58') || first10Lines.includes('0.1.58'),
+            `${relPath} 头部注释必须包含 0.1.58 版本标识`
         );
         assert.ok(
             !first10Lines.includes('0.1.49') && !first10Lines.includes('v0.1.49'),

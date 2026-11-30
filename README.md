@@ -1,6 +1,6 @@
 # SillyTavern 持续记忆插件 (ST-Persistent-Memory)
 
-[![Version](https://img.shields.io/badge/version-v0.1.57-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
+[![Version](https://img.shields.io/badge/version-v0.1.58-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.12.0+-purple.svg)](https://github.com/SillyTavern/SillyTavern)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -119,7 +119,7 @@
 
 ### 方式二：手动离线包安装
 
-1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.57.zip`。
+1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.58.zip`。
 2. 解压到 SillyTavern 的扩展目录中：
    ```text
    SillyTavern/public/scripts/extensions/third-party/ST-Persistent-Memory/
@@ -255,6 +255,15 @@ node test/test-matrix.mjs
 ---
 
 ## 📝 版本历史
+
+### v0.1.58 (注入按发生楼层正序、新增缓冲层；172 项测试)
+
+两个长期跑起来才会疼的问题：
+
+- **楼层排序**：记忆本来就带 `floor`（该事实发生在第几层），但注入时是按打分或更新时间排的，模型读到的事实没有时间先后。现在常驻块内部按 `floor` 正序，场景条目（缓冲 + 动态）合并后也按 `floor` 正序——早发生的事实排在前，读起来是一条时间线，不是排行榜。旧数据缺 `floor` 时退回原排序。
+- **缓冲层（Warm Buffer）**：原来只有"常驻"和"动态激活"两级，记忆一多，全部条目挤在动态级里，超出的直接被丢掉。现在补了中间一层：本轮相关度够、但被动态名额挤下来的条目，若最近 `warmWindowTurns`（默认 6）层内被激活过，就进缓冲——**仍然会注入，但不占动态名额、不刷新激活楼层**（自然老化后退回休眠候选）。上限 `maxWarmCount`（默认 3），只吃剩余 Token 预算，`0` 即关闭缓冲层。
+- **压制诊断**：溢出条目现在会说明到底卡在哪一步——"超出动态激活条数上限，且缓冲层已满"或"已超出缓冲余温窗口"，并给出 `fix`。
+- **测试**：T172（常驻/场景条目按楼层正序）、T173（6 条余温→2 动态 + 3 缓冲，超窗条目不进缓冲也不注入）；共 172/172。
 
 ### v0.1.57 (记忆取代边 `supersedes` 补完、复活门禁；170 项测试)
 
