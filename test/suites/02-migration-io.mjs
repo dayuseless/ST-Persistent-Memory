@@ -439,3 +439,58 @@ test('T182: 归档墓碑经备份往返后仍保留 is_tombstone 与 content_dig
     clearStateCache();
     loadCurrentState();
 }, 182);
+
+test('T186: 合并导入遇 ID 冲突改号时同步重映射包内血缘，绝不接到现有同 ID 无关条目', () => {
+    mockContext.chatId = 'chat_t186_import_id_remap';
+    mockContext.chatMetadata = {};
+    clearStateCache();
+    const state = getState();
+    state.memories = [{
+        id: 'old',
+        content: '当前会话中同ID但完全无关的条目',
+        type: 'fact',
+        scope: 'world',
+        known_by: [],
+        status: 'triggered',
+        lifecycle: 'active'
+    }];
+
+    const result = importMemoryData({
+        memories: [
+            {
+                id: 'old',
+                content: '导入包里的旧事实',
+                type: 'fact',
+                scope: 'world',
+                status: 'archived',
+                lifecycle: 'superseded',
+                superseded_by: 'new'
+            },
+            {
+                id: 'new',
+                content: '导入包里的新事实',
+                type: 'fact',
+                scope: 'world',
+                status: 'triggered',
+                lifecycle: 'active',
+                supersedes: ['old'],
+                consolidated_from: ['old']
+            }
+        ]
+    }, 'merge');
+    assert.ok(result.success);
+    assert.strictEqual(result.imported, 2);
+
+    const unrelated = getState().memories.find(m => m.id === 'old');
+    const importedOld = getState().memories.find(m => m.content === '导入包里的旧事实');
+    const importedNew = getState().memories.find(m => m.id === 'new');
+    assert.ok(importedOld && importedOld.id !== 'old', '冲突的前驱必须获得新 ID');
+    assert.strictEqual(importedOld.superseded_by, 'new');
+    assert.deepStrictEqual(importedNew.supersedes, [importedOld.id], 'supersedes 必须跟随前驱改号');
+    assert.deepStrictEqual(importedNew.consolidated_from, [importedOld.id], 'consolidated_from 也必须跟随前驱改号');
+    assert.ok(!unrelated.superseded_by && !unrelated.supersedes, '当前会话的同 ID 无关条目不得被血缘错接');
+
+    state.memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 186);

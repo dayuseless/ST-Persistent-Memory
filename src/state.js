@@ -653,7 +653,16 @@ export function findDormantResurrectCandidate(state, candidate) {
         if ((existing.character || '') !== character) continue;
         if (scope === MEMORY_SCOPE.SHARED && !areSetsEqual(existing.known_by, candidate.known_by || [])) continue;
 
-        const sim = calculateTextSimilarity(getResurrectComparisonText(existing), candidate.content);
+        const comparisonText = getResurrectComparisonText(existing);
+        let sim = calculateTextSimilarity(comparisonText, candidate.content);
+        // 兼容 v0.1.58 已生成的 80 字墓碑摘要：旧数据无法还原完整原文，
+        // 额外与候选的等长前缀比对，避免长原文在清理归档后再次绕过门禁。
+        if (existing.is_tombstone && comparisonText && candidate.content.length > comparisonText.length) {
+            sim = Math.max(sim, calculateTextSimilarity(
+                comparisonText,
+                candidate.content.slice(0, comparisonText.length)
+            ));
+        }
         if (sim >= RESURRECT_SIMILARITY) {
             return { ...existing, _resurrectSimilarity: sim };
         }
@@ -990,6 +999,10 @@ export function deleteMemory(id) {
         // 同步清理指向被删条目的血缘引用，避免演化拓扑悬空
         for (const m of s.memories) {
             if (m && m.superseded_by === id) m.superseded_by = null;
+            if (m && Array.isArray(m.supersedes) && m.supersedes.includes(id)) {
+                m.supersedes = m.supersedes.filter(sid => sid !== id);
+                if (m.supersedes.length === 0) delete m.supersedes;
+            }
             if (m && Array.isArray(m.consolidated_from) && m.consolidated_from.includes(id)) {
                 m.consolidated_from = m.consolidated_from.filter(cid => cid !== id);
             }
@@ -1023,6 +1036,13 @@ export function purgeArchivedMemories() {
             if (m.superseded_by && typeof m.superseded_by === 'string') {
                 referencedAsSuperseded.add(m.superseded_by.trim());
             }
+            // 正向取代边也属于血缘挂靠：即使旧数据缺反向 superseded_by，
+            // 也不能在清理时把前驱或后继直接物理删除。
+            if (Array.isArray(m.supersedes)) {
+                for (const sid of m.supersedes) {
+                    if (sid && typeof sid === 'string') referencedAsSuperseded.add(sid.trim());
+                }
+            }
         }
 
         const nextMemories = [];
@@ -1049,6 +1069,7 @@ export function purgeArchivedMemories() {
             const hasLineageTies = referencedInConsolidated.has(m.id) ||
                                    referencedAsSuperseded.has(m.id) ||
                                    (Array.isArray(m.consolidated_from) && m.consolidated_from.length > 0) ||
+                                   (Array.isArray(m.supersedes) && m.supersedes.length > 0) ||
                                    Boolean(m.superseded_by);
 
             if (hasLineageTies) {
@@ -1064,12 +1085,14 @@ export function purgeArchivedMemories() {
                     lifecycle: m.lifecycle,
                     content: m.is_tombstone ? m.content : `[已归档结项: ${m.content ? m.content.slice(0, 30) : m.id}]`,
                     // 复活门禁要拿原文做相似度比对：墓碑 content 已被改写成"[已归档结项: 前30字]"，
-                    // 直接拿它比会把相似度拉低到门禁之下，等于给复活开绿灯。这里留一份原文摘要供比对。
-                    content_digest: m.content_digest || (m.is_tombstone ? m.content_digest : (m.content || '').slice(0, 80)) || undefined,
+                    // 直接拿它比会把相似度拉低到门禁之下，等于给复活开绿灯。这里保留原文（上限 400 字）供比对；
+                    // 旧的 80 字摘要由 findDormantResurrectCandidate 的等长前缀比对兼容。
+                    content_digest: m.content_digest || (m.is_tombstone ? m.content_digest : (m.content || '').slice(0, 400)) || undefined,
                     trigger_keys: [],
                     embedding: null,
                     embedding_hash: null,
                     consolidated_from: m.consolidated_from,
+                    supersedes: m.supersedes,
                     superseded_by: m.superseded_by,
                     is_tombstone: true,
                     purged_at: m.purged_at || new Date().toISOString(),

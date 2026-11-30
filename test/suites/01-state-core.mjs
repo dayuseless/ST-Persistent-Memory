@@ -16,7 +16,7 @@ import { triggerAsyncDigest, triggerMemoryConsolidation, validateExtractedPayloa
 import { applyExtractedData } from '../../src/apply.js';
 import { buildAndInjectMemoryPrompt, getLastInjectionSnapshot } from '../../src/injector.js';
 import { getGlobalApi } from '../../src/sdk.js';
-import { addMemory, applyInactivitySleep, batchUpdate, clearStateCache, exportMemoryData, getMemoryLineage, getSceneHistory, getSettings, getState, importMemoryData, loadCurrentState, onStateChange, purgeArchivedMemories, restoreSceneSnapshot, rollbackScene, saveCurrentState, saveSettingsImmediately, setMemoryLifecycle, updateMemory, updateScene, updateSettings } from '../../src/state.js';
+import { addMemory, applyInactivitySleep, batchUpdate, clearStateCache, deleteMemory, exportMemoryData, getMemoryLineage, getSceneHistory, getSettings, getState, importMemoryData, loadCurrentState, onStateChange, purgeArchivedMemories, restoreSceneSnapshot, rollbackScene, saveCurrentState, saveSettingsImmediately, setMemoryLifecycle, updateMemory, updateScene, updateSettings } from '../../src/state.js';
 import { renderMemoryCard, showHistoricalSliceModal, showMemoryLineageModal, getMemoryLineage as uiGetMemoryLineage } from '../../src/ui.js';
 import { showHistoricalSliceModal as modalShowHistoricalSliceModal, showMemoryLineageModal as modalShowMemoryLineageModal } from '../../src/ui/modal.js';
 
@@ -1581,3 +1581,94 @@ test('T180: 重复取代同一前驱被 schema 层留痕拒绝（SUPERSEDES_ALRE
     clearStateCache();
     loadCurrentState();
 }, 180);
+
+test('T183: 长文本墓碑与旧版 80 字摘要都必须触发复活门禁', () => {
+    mockContext.chatId = 'chat_t183_long_tombstone';
+    mockContext.chatMetadata = {};
+    clearStateCache();
+    const state = getState();
+    state.memories = [];
+
+    const longText = '仓库后门的钥匙一直由李四保管从未外借，这件事只在守夜人与玩家之间私下谈起。'
+        + '后来众人曾反复核对钥匙的编号与交接时间，确认记录没有缺页。'.repeat(3);
+    assert.ok(longText.length > 102, '前置条件：样本必须落在旧 80 字摘要的失明区间');
+
+    const oldMem = addMemory({ content: longText, type: 'fact', scope: 'world' });
+    setMemoryLifecycle(oldMem.id, MEMORY_LIFECYCLE.REFUTED);
+    updateMemory(oldMem.id, { superseded_by: 'mem_long_successor' });
+    purgeArchivedMemories();
+
+    const tomb = getState().memories.find(m => m.id === oldMem.id);
+    assert.ok(tomb && tomb.is_tombstone);
+    assert.strictEqual(tomb.content_digest, longText, '新墓碑必须保留完整正文，不能再截成 80 字');
+
+    const candidate = { new_memories: [{ type: 'fact', content: longText, scope: 'world' }] };
+    const blocked = validateExtractedPayload(candidate, getState().memories);
+    assert.strictEqual(blocked.new_memories.length, 0, '长原文逐字复活仍必须拦截');
+    assert.ok(blocked.rejections.some(r => r.code === 'RESURRECT_BLOCKED'));
+
+    // v0.1.58 已产生的墓碑只有前 80 字，原文无法恢复；用等长前缀比对保持兼容。
+    tomb.content_digest = longText.slice(0, 80);
+    const legacyBlocked = validateExtractedPayload(candidate, getState().memories);
+    assert.strictEqual(legacyBlocked.new_memories.length, 0, '旧版 80 字墓碑摘要不得让长文本复活绕过门禁');
+    assert.ok(legacyBlocked.rejections.some(r => r.code === 'RESURRECT_BLOCKED'));
+
+    state.memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 183);
+
+test('T184: 删除前驱时同步清理后继的 supersedes，避免正向血缘悬空', () => {
+    mockContext.chatId = 'chat_t184_delete_forward_edge';
+    mockContext.chatMetadata = {};
+    clearStateCache();
+    const state = getState();
+    state.memories = [];
+
+    const oldMem = addMemory({ content: '旧渡口只容一条木船靠岸', type: 'fact', scope: 'world' });
+    const successor = addMemory({
+        content: '新渡口已经扩建为双船泊位',
+        type: 'fact',
+        scope: 'world',
+        supersedes: [oldMem.id]
+    });
+    assert.deepStrictEqual(successor.supersedes, [oldMem.id]);
+    assert.strictEqual(deleteMemory(oldMem.id), true);
+
+    const successorAfter = getState().memories.find(m => m.id === successor.id);
+    assert.ok(successorAfter, '删除前驱不应连带删除后继');
+    assert.ok(!Array.isArray(successorAfter.supersedes) || !successorAfter.supersedes.includes(oldMem.id),
+        '后继不得继续指向已删除的前驱');
+
+    state.memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 184);
+
+test('T185: 后继条目自身终态并墓碑化后仍保留 supersedes 正向边', () => {
+    mockContext.chatId = 'chat_t185_tombstone_forward_edge';
+    mockContext.chatMetadata = {};
+    clearStateCache();
+    const state = getState();
+    state.memories = [];
+
+    const oldMem = addMemory({ content: '旧钟楼每夜只敲响三次', type: 'fact', scope: 'world' });
+    const successor = addMemory({
+        content: '修复后的钟楼每夜敲响六次',
+        type: 'fact',
+        scope: 'world',
+        supersedes: [oldMem.id]
+    });
+    setMemoryLifecycle(successor.id, MEMORY_LIFECYCLE.COMPLETED);
+    purgeArchivedMemories();
+
+    const oldAfter = getState().memories.find(m => m.id === oldMem.id);
+    const successorAfter = getState().memories.find(m => m.id === successor.id);
+    assert.ok(oldAfter?.is_tombstone && successorAfter?.is_tombstone, '带血缘的两条终态记忆都应留墓碑');
+    assert.strictEqual(oldAfter.superseded_by, successor.id);
+    assert.deepStrictEqual(successorAfter.supersedes, [oldMem.id], '墓碑不能只留反向指针而丢掉正向边');
+
+    state.memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 185);

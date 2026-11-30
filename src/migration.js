@@ -267,6 +267,8 @@ export function importMemoryDataPackage(data, strategy = 'merge', state, batchUp
             // merge: 按内容与 ID 进行保守去重
             const existingIds = new Set(s.memories.map(m => m.id));
             const existingContents = new Set(s.memories.map(m => m.content.trim().toLowerCase()));
+            const importedItems = [];
+            const remappedIds = new Map();
 
             for (const item of validMemories) {
                 if (existingContents.has(item.content.trim().toLowerCase())) {
@@ -274,13 +276,29 @@ export function importMemoryDataPackage(data, strategy = 'merge', state, batchUp
                     continue; // 相同文本条目自动跳过
                 }
                 if (existingIds.has(item.id)) {
-                    item.id = sanitizeMemoryId(null);
+                    const originalId = item.id;
+                    let newId = sanitizeMemoryId(null);
+                    while (existingIds.has(newId)) newId = sanitizeMemoryId(null);
+                    item.id = newId;
+                    remappedIds.set(originalId, newId);
                 }
                 try { syncEnsureLocalEmbedding(item); } catch {}
                 s.memories.push(item);
+                importedItems.push(item);
                 existingIds.add(item.id);
                 existingContents.add(item.content.trim().toLowerCase());
                 importedCount++;
+            }
+
+            // ID 冲突改号必须同步改写导入包内部的血缘引用。否则后继的 supersedes
+            // 仍会指向当前会话里那个同 ID 的无关条目，形成静默错接。
+            if (remappedIds.size > 0) {
+                const remap = id => remappedIds.get(id) || id;
+                for (const item of importedItems) {
+                    if (item.superseded_by) item.superseded_by = remap(item.superseded_by);
+                    if (Array.isArray(item.supersedes)) item.supersedes = item.supersedes.map(remap);
+                    if (Array.isArray(item.consolidated_from)) item.consolidated_from = item.consolidated_from.map(remap);
+                }
             }
             // P1-02: 合并时场景未初始化则安全注入规范化数据
             if (data.scene && (!s.scene.location || s.scene.location === '现场未知')) {

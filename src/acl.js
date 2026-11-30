@@ -665,7 +665,8 @@ export function normalizeAndValidateMemory(raw, options = {}) {
         normalized.is_tombstone = true;
     }
     if (typeof raw.content_digest === 'string' && raw.content_digest.trim()) {
-        normalized.content_digest = raw.content_digest.trim().slice(0, 80);
+        // 与正文准入上限一致：不能只留 80 字，否则长原文墓碑化后相似度会跌破复活门禁。
+        normalized.content_digest = raw.content_digest.trim().slice(0, 400);
     }
     if (typeof raw.purged_at === 'string' && raw.purged_at.trim()) {
         normalized.purged_at = raw.purged_at.trim();
