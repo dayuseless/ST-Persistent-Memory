@@ -634,6 +634,7 @@ test('T165: witness=false 默认不注入、PINNED 人工接管强制可见、�
     const hit = suppressed.find(s => s.id === 'mem_w_false_plain');
     assert.ok(hit, '被压制条目必须出现在诊断快照中');
     assert.ok(hit.reason.includes('未亲历'), '压制理由必须可读: ' + (hit.reason || ''));
+    assert.ok(hit.fix && hit.fix.includes('置顶'), '压制项必须带可执行的修复指引（置顶或补标 witness:true）: ' + (hit.fix || ''));
 
     state.memories = [];
 }, 165);

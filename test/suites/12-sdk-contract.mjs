@@ -169,7 +169,7 @@ testAsync('T118: 本地算法与 SDK 零网络调用契约 (Zero-Fetch & Zero-Ne
         // 5.1 验证全局对象自动挂载
         const api = getGlobalApi();
         assert.ok(api, 'getGlobalApi 必须返回实例');
-        assert.strictEqual(api.version, '0.1.55', 'SDK 版本必须严格为 0.1.55');
+        assert.strictEqual(api.version, '0.1.56', 'SDK 版本必须严格为 0.1.56');
         assert.strictEqual(globalThis.STPersistentMemoryAPI, api, '必须挂载至 globalThis.STPersistentMemoryAPI');
 
         // 5.2 状态与配置接口

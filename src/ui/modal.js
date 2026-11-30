@@ -6,7 +6,7 @@
  * 3. 私密/共享记忆权限范围变更预警与防越权二次确认 (Escalation Guard)
  * 4. 详细与高级参数设置模态面板 (showAdvancedSettingsModal，支持详细调优与一键恢复默认)
  *
- * @version 0.1.55
+ * @version 0.1.56
  */
 
 import { MEMORY_SCOPE, DEFAULT_SETTINGS } from '../config.js';
@@ -903,6 +903,7 @@ export function showInjectionInspectorModal(customSnapshot = null) {
                                             </div>
                                         </div>
                                         <div style="font-size: 11px; color: #64748b; line-height: 1.4;">${escapeHtml(m.content || '（无正文）')}</div>
+                                        ${m.fix ? `<div style="font-size: 11px; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; padding: 4px 8px; margin-top: 4px; line-height: 1.4;"><i class="fa-solid fa-screwdriver-wrench"></i> ${escapeHtml(m.fix)}</div>` : ''}
                                     </div>
                                 `).join('')}
                             </div>

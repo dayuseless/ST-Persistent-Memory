@@ -1,6 +1,6 @@
 # SillyTavern 持续记忆插件 (ST-Persistent-Memory)
 
-[![Version](https://img.shields.io/badge/version-v0.1.55-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
+[![Version](https://img.shields.io/badge/version-v0.1.56-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.12.0+-purple.svg)](https://github.com/SillyTavern/SillyTavern)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -119,7 +119,7 @@
 
 ### 方式二：手动离线包安装
 
-1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.55.zip`。
+1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.56.zip`。
 2. 解压到 SillyTavern 的扩展目录中：
    ```text
    SillyTavern/public/scripts/extensions/third-party/ST-Persistent-Memory/
@@ -255,6 +255,15 @@ node test/test-matrix.mjs
 ---
 
 ## 📝 版本历史
+
+### v0.1.56 (在场判定改为"现推"、压制诊断可执行化；167 项测试)
+
+借鉴「派生状态不落库」的教训，把两条"存起来再信任它"的旧逻辑换掉：
+
+- **在场判定现推**：`scene.in_scene_characters` 只是模型写下的叙事，不再被当成权威事实。读取时现推 `有效在场 = 写入名单 ∪ 权威参与者`（单聊即 name1/name2 与卡角色），单聊里模型漏写当事人不会再让整局 `character`/`shared` 记忆失效；群聊不并入，仍严格按现场名单核验（T167 守住这条，防止豁免被误扩）。
+- **名称消歧改用权威名单**：`character` 归属比对的名册从"模型写的现场名单"换成"写入名单 ∪ 权威参与者"，模型把玩家写成 `你`/`{{user}}` 这类别名时仍能正确归位（T166）。
+- **压制诊断可执行化**：注入透视镜里 `witness=false` 的压制项不再只说"未亲历"，新增 `fix` 指引——"若主角已目睹/被告知，重新提炼并标注 `witness:true`；若必须出现，置顶该条（PINNED）"。
+- **测试**：新增 T166（现推在场 + 别名消歧 + 空名单不误杀当事人）、T167（群聊仍严格）；T165 追加 `fix` 字段断言；共 167/167。
 
 ### v0.1.55 (新增 `witness` 主角亲历三态字段：记忆准入判定从"谁在场"收紧到"主角是否知道"；165 项测试)
 

@@ -1,5 +1,5 @@
 /**
- * 持续记忆访问控制与统一数据准入判定层 (Unified ACL & Ingestion Gate, v0.1.55)
+ * 持续记忆访问控制与统一数据准入判定层 (Unified ACL & Ingestion Gate, v0.1.56)
  *
  * 核心设计纪律：
  * 1. 权责解耦：AI 负责提出记忆变更建议，ACL 负责验证变更合法性，状态引擎负责执行状态落盘。
@@ -91,6 +91,34 @@ function isCoreParticipant(recipient, options) {
     const name1 = c.name1 || '';
     const name2 = c.name2 || '';
     return nameLooseMatch(recipient, name1) || nameLooseMatch(recipient, name2);
+}
+
+/**
+ * 现推的有效在场名单 (Effective Presence Set)。
+ *
+ * 原则：模型写入的 `scene.in_scene_characters` 只是一个"叙事写入"，不是权威事实。
+ * 在场 = 模型写的名单 ∪ 权威参与者名单（单聊 = name1/name2 及卡角色），读取时现推，
+ * 而不是照抄存储值。这样"模型漏写卡角色"不会再让整局 character/shared 记忆失效。
+ *
+ * 群聊不并入（权威名单 = 全群成员，并入等于取消在场核验），仍严格按写入名单。
+ *
+ * @param {Array<string>|null} sceneChars - 已规整的场景名单；null 表示未知（不做在场核验）
+ * @param {object} options - 含 context
+ * @returns {Array<string>|null} 现推后的名单；null 原样返回
+ */
+function buildEffectiveScene(sceneChars, options) {
+    if (sceneChars === null) return null;
+    const c = resolveOptionsContext(options);
+    if (!c || c.groupId) return sceneChars;
+
+    const merged = [...sceneChars];
+    const roster = getContextParticipants(c);
+    for (const name of roster) {
+        if (!merged.some(existing => nameLooseMatch(existing, name))) {
+            merged.push(name);
+        }
+    }
+    return merged;
 }
 
 /**
@@ -783,6 +811,11 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
         ? inSceneCharacters.filter(c => typeof c === 'string' && c.trim()).map(c => c.trim())
         : null;
 
+    // 现推名单：在场核验与名称消歧都以"写入名单 ∪ 权威参与者"为准，不照抄存储的现场名单
+    const rosterList = Array.from(getContextParticipants(resolveOptionsContext(options)) || []);
+    const effectiveScene = buildEffectiveScene(sceneChars, options);
+    const canonicalDict = Array.from(new Set([...(effectiveScene || []), ...rosterList]));
+
     const requireInScene = options.requireInScene !== false;
 
     // 1. 全域公共记忆 (World Scope): 世界公共常识，允许任何角色接收
@@ -817,8 +850,8 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
     //    单聊例外：name1/name2 是这场对话的当事人，模型写的场景名单漏了他们属于叙事疏漏，不是授权问题，
     //    否则一旦场景名单没写卡角色，该聊所有 character/shared 记忆都会静默失效（等价于"记忆不存在"）。
     //    群聊不做豁免，仍按场景名单 + disabled_members 严判。
-    if (requireInScene && sceneChars !== null && !isCoreParticipant(trimmedRecipient, options)) {
-        const isInScene = sceneChars.some(sc => {
+    if (requireInScene && effectiveScene !== null && !isCoreParticipant(trimmedRecipient, options)) {
+        const isInScene = effectiveScene.some(sc => {
             if (sc === trimmedRecipient) return true;
             if (sc.toLowerCase() === trimmedRecipient.toLowerCase()) return true;
             if (sc.length >= 2 && trimmedRecipient.toLowerCase().includes(sc.toLowerCase())) return true;
@@ -842,10 +875,10 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
         }
         const isMatch = char === trimmedRecipient
             || char.toLowerCase() === trimmedRecipient.toLowerCase()
-            || (sceneChars && (() => {
+            || (canonicalDict.length > 0 && (() => {
                 // P0 修复：双方都解析失败时不得因 undefined === undefined 而误判为同一角色
-                const canonChar = resolveCanonicalParticipant(char, sceneChars, options);
-                const canonRec = resolveCanonicalParticipant(trimmedRecipient, sceneChars, options);
+                const canonChar = resolveCanonicalParticipant(char, canonicalDict, options);
+                const canonRec = resolveCanonicalParticipant(trimmedRecipient, canonicalDict, options);
                 return Boolean(canonChar && canonRec && canonChar === canonRec);
             })())
             || (char.length >= 2 && trimmedRecipient.toLowerCase().includes(char.toLowerCase()))

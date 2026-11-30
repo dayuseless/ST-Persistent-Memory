@@ -1,5 +1,5 @@
 /**
- * 注入引擎 (v0.1.55)
+ * 注入引擎 (v0.1.56)
  * 严格落实：
  * 1. P0 统一 ACL 准出端 (Egress) 访问控制与 POV 知情范围路由
  * 2. P1-01 角色级知情范围严格路由 (生成主体 POV 与现场角色集合严格解耦)
@@ -457,7 +457,12 @@ export function buildAndInjectMemoryPrompt(options = {}) {
         // 规则 D：主角未亲历/未被告知的条目默认不注入（只留档，UI 可见）
         // 例外：用户手动置顶 (PINNED) 等于显式接管，强制可见；undefined（旧数据/漏标注）按可见处理
         if (mem.witness === false && mem.status !== MEMORY_STATUS.PINNED) {
-            suppressedCandidates.push({ mem, reason: '主角未亲历或未被告知 (witness=false)', score: 0 });
+            suppressedCandidates.push({
+                mem,
+                reason: '主角未亲历或未被告知 (witness=false)',
+                fix: '若主角已目睹/被告知，重新提炼并标注 witness:true；若这条必须出现，置顶该条（PINNED）强制注入',
+                score: 0
+            });
             continue;
         }
 
@@ -691,7 +696,9 @@ export function buildAndInjectMemoryPrompt(options = {}) {
                 type: item.mem?.type || '',
                 scope: item.mem?.scope || '',
                 character: item.mem?.character || '',
+                known_by: Array.isArray(item.mem?.known_by) ? item.mem.known_by : [],
                 reason: item.reason,
+                fix: item.fix || '',
                 score: typeof item.score === 'number' ? item.score : 0
             }))
         };
@@ -797,6 +804,7 @@ export function buildAndInjectMemoryPrompt(options = {}) {
             scope: item.mem?.scope || '',
             character: item.mem?.character || '',
             reason: item.reason,
+            fix: item.fix || '',
             score: typeof item.score === 'number' ? item.score : 0,
             rrfScore: item.rrfScore,
             semanticRank: item.semanticRank,

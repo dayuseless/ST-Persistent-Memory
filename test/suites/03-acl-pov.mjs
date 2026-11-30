@@ -187,7 +187,7 @@ test('T17: 模型提炼输出中包含非参与者的 known_by / character 时�
     };
     const validated = validateExtractedPayload(payload, [], allowed);
     assert(validated, '校验器应返回合法部分');
-    // v0.1.55 契约变更：授权凭证不可伪造，但"剧情事实"不再整条丢弃
+    // v0.1.56 契约变更：授权凭证不可伪造，但"剧情事实"不再整条丢弃
     assert.strictEqual(validated.new_memories.length, 3, '三条剧情事实均应保留 (越权部分被收窄/降级，而非连坐整条丢弃)');
     // 1) 共享记忆：剔除非参与者知情者，范围只收窄不扩大
     assert.strictEqual(validated.new_memories[0].scope, 'shared');
@@ -1124,7 +1124,7 @@ test('T161: 降级记忆不跨会话外溢 (导出到不同参与者的会话时
         mockContext.characters = [{ name: '路明非' }];
 
         const crossImport = importMemoryData({
-            version: '0.1.55',
+            version: '0.1.56',
             memories: [downgraded]
         }, 'merge');
         assert.strictEqual(crossImport.imported, 0, '降级条目不得跨会话外溢');
@@ -1137,7 +1137,7 @@ test('T161: 降级记忆不跨会话外溢 (导出到不同参与者的会话时
         mockContext.name2 = '龙族';
         mockContext.characters = [{ name: '龙族' }];
         const sameImport = importMemoryData({
-            version: '0.1.55',
+            version: '0.1.56',
             memories: [downgraded]
         }, 'merge');
         assert.strictEqual(sameImport.imported, 1, '同一对当事人之间允许携带');
@@ -1256,3 +1256,58 @@ test('T164: witness 三态准入 (显式 true/false 写入，缺失保持未标�
 
     state.memories = [];
 }, 164);
+
+test('T166: 在场与名称消歧以"写入名单 ∪ 权威参与者"现推，不照抄存储的现场名单', () => {
+    const saved = { name1: mockContext.name1, name2: mockContext.name2, groupId: mockContext.groupId, characters: mockContext.characters, chid: mockContext.this_chid };
+    try {
+        mockContext.name1 = '李子旋';
+        mockContext.name2 = '龙族';
+        mockContext.characterId = 0;
+        mockContext.this_chid = 0;
+        mockContext.groupId = null;
+        mockContext.characters = [{ name: '龙族' }];
+
+        // 场景：模型把玩家署名成 "你"，且现场名单只写了 NPC，漏写玩家与卡角色
+        const mem = { scope: MEMORY_SCOPE.CHARACTER, character: '你' };
+        const deniedOld = canRecipientAccessMemory(mem, '李子旋', ['日向花火'], { context: mockContext });
+        assert.strictEqual(deniedOld.allowed, true, '玩家别名"你"必须能经权威名单规范化为"李子旋"，不能因现场名单漏写而误拒');
+
+        // 场景：卡角色不在模型写入的名单里，角色私密记忆仍应可注入
+        const cardMem = { scope: MEMORY_SCOPE.CHARACTER, character: '龙族' };
+        const allowedCard = canRecipientAccessMemory(cardMem, '龙族', ['日向花火'], { context: mockContext });
+        assert.strictEqual(allowedCard.allowed, true, '单聊当事人不在模型写的名单里，也应视为在场');
+
+        // 场景：显式空名单 []，权威当事人仍应可读
+        const emptyScene = canRecipientAccessMemory(cardMem, '龙族', [], { context: mockContext });
+        assert.strictEqual(emptyScene.allowed, true, '空名单不应把当事人一起判死');
+    } finally {
+        mockContext.name1 = saved.name1;
+        mockContext.name2 = saved.name2;
+        mockContext.groupId = saved.groupId;
+        mockContext.characters = saved.characters;
+        mockContext.this_chid = saved.chid;
+    }
+}, 166);
+
+test('T167: 群聊不并入权威成员名单，在场核验仍严格 (防把豁免误扩到群聊)', () => {
+    const saved = { groupId: mockContext.groupId, groups: mockContext.groups, name1: mockContext.name1, name2: mockContext.name2 };
+    try {
+        mockContext.name1 = '李子旋';
+        mockContext.name2 = '';
+        mockContext.groupId = 'grp_present';
+        mockContext.groups = [{ id: 'grp_present', members: ['角色A', '角色B'] }];
+
+        const mem = { scope: MEMORY_SCOPE.SHARED, known_by: ['角色A', '角色B'] };
+        const away = canRecipientAccessMemory(mem, '角色B', ['角色A'], { context: mockContext });
+        assert.strictEqual(away.allowed, false, '群成员但不在现场名单，必须拒绝注入');
+        assert.ok(String(away.reason).includes('不在物理现场'), '拒绝理由必须说明不在现场');
+
+        const present = canRecipientAccessMemory(mem, '角色A', ['角色A'], { context: mockContext });
+        assert.strictEqual(present.allowed, true, '在现场且知情的成员应放行');
+    } finally {
+        mockContext.groupId = saved.groupId;
+        mockContext.groups = saved.groups;
+        mockContext.name1 = saved.name1;
+        mockContext.name2 = saved.name2;
+    }
+}, 167);
