@@ -1131,8 +1131,9 @@ test('T160: 端到端零沉淀回归 (现场 NPC 归属的提炼条目必须真�
         const stored = state.memories.filter(m => m.content.includes('日向花火') || m.content.includes('窗栓'));
         assert.strictEqual(stored.length, 2, '两条均须落库');
         const npcMem = stored.find(m => m.content.includes('日向花火'));
-        assert.strictEqual(npcMem.scope, 'world', 'NPC 归属降级为公共剧情事实');
+        assert.strictEqual(npcMem.scope, 'shared', 'NPC 归属降级为本局参与者共享');
         assert.ok(!npcMem.character, 'NPC 不获得归属权');
+        assert.deepStrictEqual([...npcMem.known_by].sort(), ['李子旋', '龙族'].sort(), '知情者只含本局当事人');
     } finally {
         mockContext.name1 = savedName1;
         mockContext.name2 = savedName2;

@@ -1,5 +1,5 @@
 /**
- * 持续记忆访问控制与统一数据准入判定层 (Unified ACL & Ingestion Gate, v0.1.53)
+ * 持续记忆访问控制与统一数据准入判定层 (Unified ACL & Ingestion Gate, v0.1.54)
  *
  * 核心设计纪律：
  * 1. 权责解耦：AI 负责提出记忆变更建议，ACL 负责验证变更合法性，状态引擎负责执行状态落盘。
@@ -50,6 +50,30 @@ function canDowngradeStoryEntity(options) {
     const c = resolveOptionsContext(options);
     if (c && c.groupId) return false;
     return true;
+}
+
+const normalizeName = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+
+const nameLooseMatch = (a, b) => {
+    const x = normalizeName(a);
+    const y = normalizeName(b);
+    if (!x || !y) return false;
+    if (x === y) return true;
+    if (x.length >= 2 && y.includes(x)) return true;
+    if (y.length >= 2 && x.includes(y)) return true;
+    return false;
+};
+
+/**
+ * 单聊中，生成主体本身就是这场对话的当事人（name1 / name2），视为天然在场。
+ * 群聊返回 false，维持原有现场核验口径。
+ */
+function isCoreParticipant(recipient, options) {
+    const c = resolveOptionsContext(options);
+    if (!c || c.groupId) return false;
+    const name1 = c.name1 || '';
+    const name2 = c.name2 || '';
+    return nameLooseMatch(recipient, name1) || nameLooseMatch(recipient, name2);
 }
 
 /**
@@ -313,10 +337,13 @@ export function validateMemoryAcl(candidate, participants = null, options = {}) 
                 };
             }
         } else {
+            // 剧情实体降级的落点：本局权威参与者共享（"这局两个当事人知道"）
+            // 不用 world：world 会在导出/导入时无差别放行，等于把私密感抹平并跨会话外溢。
+            const coreKnownBy = Array.from(effectiveParticipants);
             // 1. 角色私密记忆：归属角色必须属于实际参战者
             if (scope === MEMORY_SCOPE.CHARACTER && !effectiveParticipants.has(resolvedChar)) {
                 // 单聊剧情里的现场 NPC（如"日向花火"）不属于授权凭证，但记忆本身是真实剧情事实。
-                // 旧实现整条丢弃 → 单聊 RP 几乎零沉淀。此处对 AI 提炼来源降级为 world 公共剧情事实；
+                // 旧实现整条丢弃 → 单聊 RP 几乎零沉淀。此处对 AI 提炼来源降级为本局参与者共享；
                 // 群聊与人工录入 / 备份导入维持 Fail-Closed。
                 if (canDowngradeStoryEntity(options)) {
                     return {
@@ -324,10 +351,10 @@ export function validateMemoryAcl(candidate, participants = null, options = {}) 
                         code: 'DOWNGRADED_STORY_ENTITY',
                         downgradedFrom: MEMORY_SCOPE.CHARACTER,
                         downgradedOwner: resolvedChar,
-                        reason: `归属角色 "${resolvedChar}" 不在授权参与者名单内，已降级为 world 公共剧情事实`,
-                        normalizedScope: MEMORY_SCOPE.WORLD,
+                        reason: `归属角色 "${resolvedChar}" 不在授权参与者名单内，已降级为[${coreKnownBy.join(', ')}]共享剧情事实`,
+                        normalizedScope: MEMORY_SCOPE.SHARED,
                         normalizedCharacter: '',
-                        normalizedKnownBy: []
+                        normalizedKnownBy: coreKnownBy
                     };
                 }
                 return {
@@ -343,16 +370,16 @@ export function validateMemoryAcl(candidate, participants = null, options = {}) 
                     if (canDowngradeStoryEntity(options)) {
                         const survivors = resolvedKnownBy.filter(k => effectiveParticipants.has(k));
                         if (survivors.length === 0) {
-                            // 知情者全是现场 NPC：无从约束知情范围，降级为公共剧情事实
+                            // 知情者全是现场 NPC：无从约束知情范围，收敛为本局参与者共享
                             return {
                                 allowed: true,
                                 code: 'DOWNGRADED_STORY_ENTITY',
                                 downgradedFrom: MEMORY_SCOPE.SHARED,
                                 downgradedOwner: unauthorized.join(', '),
-                                reason: `知情者 "${unauthorized.join(', ')}" 均不在授权参与者名单内，已降级为 world 公共剧情事实`,
-                                normalizedScope: MEMORY_SCOPE.WORLD,
+                                reason: `知情者 "${unauthorized.join(', ')}" 均不在授权参与者名单内，已降级为[${coreKnownBy.join(', ')}]共享剧情事实`,
+                                normalizedScope: MEMORY_SCOPE.SHARED,
                                 normalizedCharacter: '',
-                                normalizedKnownBy: []
+                                normalizedKnownBy: coreKnownBy
                             };
                         }
                         // 部分知情者合法：只保留合法知情者，范围只会收窄不会扩大
@@ -764,7 +791,10 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
     }
 
     // 3. 现场在场物理核验：受限记忆要求生成主体当下必须在物理现场名单中 (P1: 空名单 [] 严格拒绝，null 放行)
-    if (requireInScene && sceneChars !== null) {
+    //    单聊例外：name1/name2 是这场对话的当事人，模型写的场景名单漏了他们属于叙事疏漏，不是授权问题，
+    //    否则一旦场景名单没写卡角色，该聊所有 character/shared 记忆都会静默失效（等价于"记忆不存在"）。
+    //    群聊不做豁免，仍按场景名单 + disabled_members 严判。
+    if (requireInScene && sceneChars !== null && !isCoreParticipant(trimmedRecipient, options)) {
         const isInScene = sceneChars.some(sc => {
             if (sc === trimmedRecipient) return true;
             if (sc.toLowerCase() === trimmedRecipient.toLowerCase()) return true;
@@ -789,7 +819,12 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
         }
         const isMatch = char === trimmedRecipient
             || char.toLowerCase() === trimmedRecipient.toLowerCase()
-            || (sceneChars && resolveCanonicalParticipant(char, sceneChars, options) === resolveCanonicalParticipant(trimmedRecipient, sceneChars, options))
+            || (sceneChars && (() => {
+                // P0 修复：双方都解析失败时不得因 undefined === undefined 而误判为同一角色
+                const canonChar = resolveCanonicalParticipant(char, sceneChars, options);
+                const canonRec = resolveCanonicalParticipant(trimmedRecipient, sceneChars, options);
+                return Boolean(canonChar && canonRec && canonChar === canonRec);
+            })())
             || (char.length >= 2 && trimmedRecipient.toLowerCase().includes(char.toLowerCase()))
             || (trimmedRecipient.length >= 2 && char.toLowerCase().includes(trimmedRecipient.toLowerCase()));
 

@@ -1,5 +1,5 @@
 /**
- * 注入引擎 (v0.1.53)
+ * 注入引擎 (v0.1.54)
  * 严格落实：
  * 1. P0 统一 ACL 准出端 (Egress) 访问控制与 POV 知情范围路由
  * 2. P1-01 角色级知情范围严格路由 (生成主体 POV 与现场角色集合严格解耦)
@@ -445,7 +445,8 @@ export function buildAndInjectMemoryPrompt(options = {}) {
         // 规则 C (P0 解耦收敛)：统一由 ACL 判定层裁决当前生成接收主体 (POV) 是否有权获知该条记忆
         const access = canRecipientAccessMemory(mem, generatingEntity, inScene, {
             userName: c?.name1 || '',
-            requireInScene: true
+            requireInScene: true,
+            context: c || null
         });
 
         if (!access.allowed) {

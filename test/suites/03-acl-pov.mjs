@@ -187,14 +187,15 @@ test('T17: 模型提炼输出中包含非参与者的 known_by / character 时�
     };
     const validated = validateExtractedPayload(payload, [], allowed);
     assert(validated, '校验器应返回合法部分');
-    // v0.1.53 契约变更：授权凭证不可伪造，但"剧情事实"不再整条丢弃
+    // v0.1.54 契约变更：授权凭证不可伪造，但"剧情事实"不再整条丢弃
     assert.strictEqual(validated.new_memories.length, 3, '三条剧情事实均应保留 (越权部分被收窄/降级，而非连坐整条丢弃)');
     // 1) 共享记忆：剔除非参与者知情者，范围只收窄不扩大
     assert.strictEqual(validated.new_memories[0].scope, 'shared');
     assert.deepStrictEqual(validated.new_memories[0].known_by, ['角色A'], '局外人C 绝不可获得知情权');
-    // 2) 私密记忆归属局外人：降级为 world 公共剧情事实，归属角色被清空
-    assert.strictEqual(validated.new_memories[1].scope, 'world');
+    // 2) 私密记忆归属局外人：降级为本局参与者共享（归属角色清空），不再升格为 world
+    assert.strictEqual(validated.new_memories[1].scope, 'shared');
     assert.ok(!validated.new_memories[1].character, '局外人C 绝不可获得归属权');
+    assert.deepStrictEqual([...validated.new_memories[1].known_by].sort(), ['角色A', '玩家'].sort(), '降级落点是本局权威参与者，而非 world');
     // 3) 完全合法的条目原样保留
     assert.strictEqual(validated.new_memories[2].content, '合法共享记忆');
     assert.strictEqual(validated.new_memories[2].scope, 'shared');
@@ -399,7 +400,9 @@ test('T60: 权威参与者白名单严格隔离 (单聊/群聊模式坚决排除
     };
     const resB = validateExtractedPayload(payloadB, [], singleParts);
     assert.strictEqual(resB.new_memories.length, 1, '单聊下剧情事实降级保留，不再连坐丢弃');
-    assert.strictEqual(resB.new_memories[0].scope, 'world', '降级后为公共剧情事实');
+    assert.strictEqual(resB.new_memories[0].scope, 'shared', '降级后为本局参与者共享，不升格 world');
+    assert.deepStrictEqual([...resB.new_memories[0].known_by].sort(), ['玩家', '角色A'].sort(), '知情者只含本局当事人');
+    assert.ok(!resB.new_memories[0].known_by.includes('角色B'), '局外角色B绝不可获得知情权');
     assert.ok(!resB.new_memories[0].character, '局外角色B绝不可进入白名单或获得归属权');
 
     // 测试 Schema 行为：模型中把记忆分享给局外角色C (known_by) → 剔除 C，仅保留合法知情者
@@ -486,9 +489,10 @@ test('T61: 现场叙事角色与授权凭证彻底解耦 (模型生成的现场�
     // 第 1 条：知情者中"角色A"合法、"神秘黑衣刺客"越权 → 只剔除 NPC，范围收窄
     assert.strictEqual(res.new_memories[0].scope, 'shared');
     assert.deepStrictEqual(res.new_memories[0].known_by, ['角色A'], 'NPC 绝不可获得知情权');
-    // 第 2 条：归属 NPC → 降级为 world
-    assert.strictEqual(res.new_memories[1].scope, 'world', 'NPC 绝不可获得归属权');
+    // 第 2 条：归属 NPC → 降级为本局参与者共享
+    assert.strictEqual(res.new_memories[1].scope, 'shared', 'NPC 绝不可获得归属权');
     assert.ok(!res.new_memories[1].character);
+    assert.deepStrictEqual([...res.new_memories[1].known_by].sort(), ['角色A', '玩家'].sort(), '知情者只含本局当事人');
     // 群聊仍维持 Fail-Closed（整条拒绝）
     const groupCtxNpc = {
         name1: '玩家',
@@ -602,7 +606,8 @@ test('T74: 数据来源分级准入测试 (AI 提炼降级保留，导入/录入
     const digestPayload = { new_memories: [maliciousItem] };
     const digestResult = validateExtractedPayload(digestPayload, state.memories);
     assert.strictEqual(digestResult.new_memories.length, 1, 'AI 提炼入口应降级保留剧情事实');
-    assert.strictEqual(digestResult.new_memories[0].scope, 'world');
+    assert.strictEqual(digestResult.new_memories[0].scope, 'shared', '降级落点为本局参与者共享');
+    assert.deepStrictEqual([...digestResult.new_memories[0].known_by].sort(), ['角色A', '玩家'].sort());
     assert.ok(!digestResult.new_memories[0].character, '未参战角色B绝不可获得归属权');
     assert.strictEqual(digestResult.downgrades.length, 1, '降级必须留痕');
 
@@ -705,8 +710,9 @@ test('T78: 准出端 POV 访问控制单元测试 (canRecipientAccessMemory 权�
     assert.strictEqual(wrongCharRes.allowed, false);
     assert.ok(wrongCharRes.reason.includes('不匹配'));
 
-    // 4. character 私密：归属角色不在物理现场时拒绝 (物理在场核验)
-    const absentRes = canRecipientAccessMemory(privMem, '角色A', ['角色B', '玩家']);
+    // 4. character 私密：第三方角色不在物理现场时拒绝 (物理在场核验对非当事人依然严格)
+    const outsiderMem = { scope: 'character', character: '角色C', content: '角色C的隐情' };
+    const absentRes = canRecipientAccessMemory(outsiderMem, '角色C', ['角色B', '玩家']);
     assert.strictEqual(absentRes.allowed, false);
     assert.ok(absentRes.reason.includes('不在物理现场名单中'));
 
@@ -756,46 +762,53 @@ test('T80: 访问控制层双向对称性契约验证 (Ingress 准入与 Egress 
     assert.strictEqual(egressCheckX.allowed, false, '准出端核验在场物理名单拦截刺客X');
 }, 80);
 
-test('T106: 现场明确无人 sceneChars = [] 严格物理在场核验防御测试 (Fail-Closed 杜绝泄露与端到端注入压制)', () => {
+test('T106: 在场核验新契约 (单聊当事人天然在场，第三方与群聊严格按现场名单 Fail-Closed)', () => {
     const memChar = { id: 'm-char-t106', scope: MEMORY_SCOPE.CHARACTER, character: '角色A', content: '角色A独有私密记忆', status: MEMORY_STATUS.PINNED, lifecycle: MEMORY_LIFECYCLE.ACTIVE };
     const memShared = { id: 'm-shared-t106', scope: MEMORY_SCOPE.SHARED, character: '角色A', known_by: ['角色A', '角色B'], content: '双人机密', status: MEMORY_STATUS.PINNED, lifecycle: MEMORY_LIFECYCLE.ACTIVE };
     const memWorld = { id: 'm-world-t106', scope: MEMORY_SCOPE.WORLD, content: '公开常识', status: MEMORY_STATUS.PINNED, lifecycle: MEMORY_LIFECYCLE.ACTIVE };
+    const memOutsider = { id: 'm-out-t106', scope: MEMORY_SCOPE.CHARACTER, character: '角色C', content: '角色C的密信', status: MEMORY_STATUS.PINNED, lifecycle: MEMORY_LIFECYCLE.ACTIVE };
 
-    // 单元断言 1: sceneChars = [] (明确现场空无一人)
-    const emptyScene = [];
-    const resCharEmpty = canRecipientAccessMemory(memChar, '角色A', emptyScene, { requireInScene: true });
-    assert.strictEqual(resCharEmpty.allowed, false, '现场明确无人时，私密记忆必须被拦截拒绝注入');
-    assert.ok(resCharEmpty.reason.includes('不在物理现场'), '拒绝理由必须指出不在物理现场');
+    const singleCtx = { name1: '玩家', name2: '角色A', characterId: 0, groupId: null, characters: [{ name: '角色A' }] };
+    const groupCtx = { name1: '玩家', name2: '角色A', groupId: 'g_t106', groups: [{ id: 'g_t106', members: ['角色A'] }], characters: [{ name: '角色A' }] };
 
-    const resSharedEmpty = canRecipientAccessMemory(memShared, '角色A', emptyScene, { requireInScene: true });
-    assert.strictEqual(resSharedEmpty.allowed, false, '现场明确无人时，共享记忆必须被拦截拒绝注入');
-    assert.ok(resSharedEmpty.reason.includes('不在物理现场'), '拒绝理由必须指出不在物理现场');
+    // 1. 单聊当事人 (name2) 即便场景名单漏了他，也视为在场（否则整局受限记忆全部失效）
+    const coreEmpty = canRecipientAccessMemory(memChar, '角色A', [], { requireInScene: true, context: singleCtx });
+    assert.strictEqual(coreEmpty.allowed, true, '单聊当事人天然在场，不受场景名单漏写影响');
 
-    // 世界常识不受物理现场限制
-    const resWorldEmpty = canRecipientAccessMemory(memWorld, '角色A', emptyScene, { requireInScene: true });
+    // 2. 第三方仍严格核验：不在现场名单即拒绝
+    const outsiderAbsent = canRecipientAccessMemory(memOutsider, '角色C', ['角色A', '玩家'], { requireInScene: true, context: singleCtx });
+    assert.strictEqual(outsiderAbsent.allowed, false, '第三方不在现场必须被拦截');
+    assert.ok(outsiderAbsent.reason.includes('不在物理现场'), '拒绝理由必须指出不在物理现场');
+
+    const outsiderEmpty = canRecipientAccessMemory(memOutsider, '角色C', [], { requireInScene: true, context: singleCtx });
+    assert.strictEqual(outsiderEmpty.allowed, false, '现场明确无人时第三方必须被拦截');
+
+    // 3. 群聊不做豁免：当事人同样要过现场名单
+    const groupEmpty = canRecipientAccessMemory(memChar, '角色A', [], { requireInScene: true, context: groupCtx });
+    assert.strictEqual(groupEmpty.allowed, false, '群聊维持严格现场核验');
+    assert.ok(groupEmpty.reason.includes('不在物理现场'));
+
+    // 4. 世界常识不受物理现场限制
+    const resWorldEmpty = canRecipientAccessMemory(memWorld, '角色A', [], { requireInScene: true, context: singleCtx });
     assert.strictEqual(resWorldEmpty.allowed, true, '全域世界常识在空现场依然可注入');
 
-    // 单元断言 2: 接收主体角色A不在现场 (现场只有角色B)
-    const resRecipientNotInScene = canRecipientAccessMemory(memChar, '角色A', ['角色B'], { requireInScene: true });
-    assert.strictEqual(resRecipientNotInScene.allowed, false, '生成主体不在现场名单中必须被拦截');
-
-    // 单元断言 3: sceneChars = null (未知现场，跳过物理核验)
-    const resCharNull = canRecipientAccessMemory(memChar, '角色A', null, { requireInScene: true });
+    // 5. sceneChars = null (未知现场) 跳过核验
+    const resCharNull = canRecipientAccessMemory(memChar, '角色A', null, { requireInScene: true, context: singleCtx });
     assert.strictEqual(resCharNull.allowed, true, '未知现场 (null) 时跳过物理在场校验');
 
-    // 单元断言 4: 角色A正常在场
-    const resCharInScene = canRecipientAccessMemory(memChar, '角色A', ['角色A', '玩家'], { requireInScene: true });
-    assert.strictEqual(resCharInScene.allowed, true, '角色在场时正常注入');
-
-    // 端到端断言 5: buildAndInjectMemoryPrompt 完整流水线在空现场 [] 时的实战注入压制
+    // 6. 端到端：单聊空现场下，当事人记忆注入、第三方记忆压制
     const state = getState();
     state.scene = {
         location: '空无一人的神秘神庙',
-        in_scene_characters: [] // 明确记录现场无人
+        in_scene_characters: []
     };
-    state.memories = [memChar, memShared, memWorld];
+    state.memories = [memChar, memShared, memWorld, memOutsider];
     mockContext.characters = [{ name: '角色A' }];
     mockContext.this_chid = 0;
+    mockContext.characterId = 0;
+    mockContext.name1 = '玩家';
+    mockContext.name2 = '角色A';
+    mockContext.groupId = null;
     let injected = '';
     mockContext.setExtensionPrompt = (key, prompt) => {
         if (key === 'PERSISTENT_MEMORY_INJECT') {
@@ -807,8 +820,8 @@ test('T106: 现场明确无人 sceneChars = [] 严格物理在场核验防御测
     const finalInjected = injected || resPrompt || '';
 
     assert.ok(finalInjected.includes('公开常识'), '全域世界常识必须正常进入提示词');
-    assert.ok(!finalInjected.includes('角色A独有私密记忆'), '空现场 [] 时私密记忆绝不能注入提示词');
-    assert.ok(!finalInjected.includes('双人机密'), '空现场 [] 时共享记忆绝不能注入提示词');
+    assert.ok(finalInjected.includes('角色A独有私密记忆'), '单聊当事人记忆不被场景名单漏写误杀');
+    assert.ok(!finalInjected.includes('角色C的密信'), '第三方记忆绝不能注入提示词');
 }, 106);
 
 test('T110: 群聊模式感知 ST 原生角色禁用/静音与动态离场契约测试 (disabled_members 自动过滤、准入拦截与在场保密约束)', () => {
@@ -1028,7 +1041,8 @@ test('T158: 单聊剧情实体降级保留、群聊与人工来源严格 Fail-Cl
     );
     assert.strictEqual(npcPrivate.allowed, true, '单聊里现场 NPC 的剧情事实不应整条丢弃');
     assert.strictEqual(npcPrivate.code, 'DOWNGRADED_STORY_ENTITY');
-    assert.strictEqual(npcPrivate.normalizedScope, 'world');
+    assert.strictEqual(npcPrivate.normalizedScope, 'shared', '降级落点为本局参与者共享，不是 world');
+    assert.deepStrictEqual([...npcPrivate.normalizedKnownBy].sort(), ['李子旋', '龙族'].sort());
     assert.ok(!npcPrivate.normalizedCharacter, 'NPC 不获得归属权');
 
     const npcShared = validateMemoryAcl(
@@ -1037,8 +1051,8 @@ test('T158: 单聊剧情实体降级保留、群聊与人工来源严格 Fail-Cl
         { source: 'ai_extraction', context: single }
     );
     assert.strictEqual(npcShared.allowed, true);
-    assert.strictEqual(npcShared.normalizedScope, 'world');
-    assert.deepStrictEqual(npcShared.normalizedKnownBy, [], 'NPC 不获得知情权');
+    assert.strictEqual(npcShared.normalizedScope, 'shared');
+    assert.deepStrictEqual([...npcShared.normalizedKnownBy].sort(), ['李子旋', '龙族'].sort(), '知情者只剩本局当事人，NPC 不获得知情权');
 
     const manual = validateMemoryAcl(
         { scope: 'character', character: '日向花火' },
@@ -1078,3 +1092,116 @@ test('T159: 准入诊断留痕 (被拒与降级条目写入 rejections/downgrade
         mockContext.groupId = savedGroup;
     }
 }, 159);
+
+test('T161: 降级记忆不跨会话外溢 (导出到不同参与者的会话时被严格 ACL 拒收)', () => {
+    const savedName1 = mockContext.name1;
+    const savedName2 = mockContext.name2;
+    const savedGroup = mockContext.groupId;
+    const savedChars = mockContext.characters;
+    const savedChid = mockContext.this_chid;
+
+    try {
+        // 会话 A：李子旋 × 龙族，模型把条目署名给现场 NPC → 降级为 shared[李子旋,龙族]
+        mockContext.name1 = '李子旋';
+        mockContext.name2 = '龙族';
+        mockContext.characterId = 0;
+        mockContext.this_chid = 0;
+        mockContext.groupId = null;
+        mockContext.characters = [{ name: '龙族' }];
+
+        const payload = validateExtractedPayload({
+            new_memories: [{ content: '日向花火把忍具箱托付给了李子旋', type: 'fact', character: '日向花火' }]
+        }, [], new Set(['李子旋', '龙族']));
+        assert.strictEqual(payload.new_memories.length, 1);
+        const downgraded = payload.new_memories[0];
+        assert.strictEqual(downgraded.scope, 'shared');
+
+        // 会话 B：完全不同的人（张三 × 路明非）导入同一份备份 → 必须拒收
+        const state = getState();
+        state.memories = [];
+        mockContext.name1 = '张三';
+        mockContext.name2 = '路明非';
+        mockContext.characters = [{ name: '路明非' }];
+
+        const crossImport = importMemoryData({
+            version: '0.1.54',
+            memories: [downgraded]
+        }, 'merge');
+        assert.strictEqual(crossImport.imported, 0, '降级条目不得跨会话外溢');
+        assert.strictEqual(crossImport.aclRejected, 1, '必须记为 ACL 拦截');
+        assert.strictEqual(state.memories.length, 0);
+
+        // 同一对当事人（同角色 + 同玩家名）导入 → 允许，说明这是"本局共享"而非"全球共享"
+        state.memories = [];
+        mockContext.name1 = '李子旋';
+        mockContext.name2 = '龙族';
+        mockContext.characters = [{ name: '龙族' }];
+        const sameImport = importMemoryData({
+            version: '0.1.54',
+            memories: [downgraded]
+        }, 'merge');
+        assert.strictEqual(sameImport.imported, 1, '同一对当事人之间允许携带');
+    } finally {
+        mockContext.name1 = savedName1;
+        mockContext.name2 = savedName2;
+        mockContext.groupId = savedGroup;
+        mockContext.characters = savedChars;
+        mockContext.this_chid = savedChid;
+        getState().memories = [];
+    }
+}, 161);
+
+test('T162: 真实场景回归 (场景名单漏写卡角色时，降级记忆仍能注入当前当事人)', () => {
+    const state = getState();
+    state.memories = [];
+    state.scene = {
+        location: '天天忍具店后院客房',
+        time: '深夜',
+        action: '对话',
+        tension: '凝重',
+        unresolved: '',
+        in_scene_characters: ['李子旋', '日向花火'] // 模型漏写了卡角色"龙族"
+    };
+
+    const saved = {
+        name1: mockContext.name1,
+        name2: mockContext.name2,
+        groupId: mockContext.groupId,
+        characters: mockContext.characters,
+        this_chid: mockContext.this_chid,
+        setExtensionPrompt: mockContext.setExtensionPrompt
+    };
+
+    try {
+        mockContext.name1 = '李子旋';
+        mockContext.name2 = '龙族';
+        mockContext.characterId = 0;
+        mockContext.this_chid = 0;
+        mockContext.groupId = null;
+        mockContext.characters = [{ name: '龙族' }];
+
+        const payload = validateExtractedPayload({
+            new_memories: [
+                { content: '日向花火把忍具箱托付给了李子旋', type: 'fact', character: '日向花火' }
+            ]
+        }, [], new Set(['李子旋', '龙族']));
+        assert.strictEqual(payload.new_memories.length, 1);
+        state.memories = payload.new_memories;
+
+        let injected = '';
+        mockContext.setExtensionPrompt = (key, prompt) => {
+            if (key === 'PERSISTENT_MEMORY_INJECT') injected = prompt;
+        };
+
+        const finalInjected = injected || buildAndInjectMemoryPrompt() || '';
+        assert.ok(finalInjected.includes('日向花火把忍具箱托付给了李子旋'), '场景名单漏写卡角色不得导致整局记忆失效');
+    } finally {
+        mockContext.name1 = saved.name1;
+        mockContext.name2 = saved.name2;
+        mockContext.groupId = saved.groupId;
+        mockContext.characters = saved.characters;
+        mockContext.this_chid = saved.this_chid;
+        mockContext.setExtensionPrompt = saved.setExtensionPrompt;
+        state.memories = [];
+    }
+}, 162);

@@ -1,6 +1,6 @@
 # SillyTavern 持续记忆插件 (ST-Persistent-Memory)
 
-[![Version](https://img.shields.io/badge/version-v0.1.53-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
+[![Version](https://img.shields.io/badge/version-v0.1.54-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.12.0+-purple.svg)](https://github.com/SillyTavern/SillyTavern)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -119,7 +119,7 @@
 
 ### 方式二：手动离线包安装
 
-1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.53.zip`。
+1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.54.zip`。
 2. 解压到 SillyTavern 的扩展目录中：
    ```text
    SillyTavern/public/scripts/extensions/third-party/ST-Persistent-Memory/
@@ -256,7 +256,17 @@ node test/test-matrix.mjs
 
 ## 📝 版本历史
 
-### v0.1.53 (零沉淀根因修复：单聊剧情实体降级、类型别名归一、准入诊断留痕；160 项测试)
+### v0.1.54 (降级落点改为"本局当事人共享"、单聊当事人天然在场；162 项测试)
+
+- **降级落点修正（取代 v0.1.53 的 world 方案）**：模型署名给现场 NPC 的条目，在单聊中降级为 `shared`，`known_by` = 本局权威参与者（`name1` + `name2`）。语义是"这局两个当事人知道"，不是"全世界都知道"：
+  - 导出备份到参与者不同的会话时被严格 ACL 拒收（不再像 `world` 那样无差别外溢）；
+  - 同一对当事人之间携带仍然允许；
+  - NPC 依旧拿不到归属权与知情权。
+- **单聊在场核验豁免**：`name1`/`name2` 是这场对话的当事人，场景名单漏写卡角色只是叙事疏漏，不再因此让整局 `character`/`shared` 记忆全部失效。第三方角色与群聊仍严格按现场名单 + `disabled_members` 核验。
+- **修复 canonical 归属比对漏洞**：场景名单为空时双方都解析失败，曾因 `undefined === undefined` 而误判为同一角色；现在两侧都必须解析成功且相等才放行。
+- **测试**：新增 T161（降级记忆跨会话导入被拒、同当事人允许）、T162（真实场景回归：场景名单漏写卡角色时降级记忆仍注入）；T106 改写为"当事人天然在场 / 第三方与群聊严格"；共 162/162。
+
+### v0.1.53 (零沉淀根因定位：单聊剧情实体降级、类型别名归一、准入诊断留痕；160 项测试)
 
 - **修复"提炼七轮零沉淀"**：ACL 的 `character`/`shared` 归属校验原先只认权威参与者名单（单聊即 `name1`/`name2`），模型为现场 NPC（如"日向花火"）署名的条目会被整条静默丢弃。现在 AI 提炼/回溯/归并来源在**单聊**下改为：
   - 归属角色不在名单 → 降级为 `world` 公共剧情事实（归属角色清空，NPC 拿不到归属权）；
