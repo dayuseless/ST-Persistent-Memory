@@ -1,0 +1,946 @@
+/**
+ * 测试套件: acl —— 权限路由器 / 知情范围 / POV 双向校验
+ * 被测模块: src/acl.js
+ * 覆盖用例: 23 项 —— T3.1, T3.2, T3.3, T4, T4.1, T4.2, T17, T30, T36, T42, T60, T61, T72, T73, T74, T75, T76, T78, T80, T106, T110, T148, T156
+ *
+ * 说明: 用例尾部的数字是原矩阵中的执行序号，runner 按该序号全局升序执行，
+ * 以保证拆分前后执行序列完全一致（用例之间共享宿主 mock 与状态缓存，
+ * 该序列即原本验证通过的序列，禁止在未验证隔离性前重排）。
+ */
+
+import { test, testAsync, useSuite } from '../harness.mjs';
+
+import { default as assert } from 'assert';
+import { canRecipientAccessMemory, checkAclEscalation, normalizeAndValidateMemory, recordAclAudit, resolveCanonicalParticipant, validateMemoryAcl } from '../../src/acl.js';
+import { MEMORY_LIFECYCLE, MEMORY_SCOPE, MEMORY_STATUS } from '../../src/config.js';
+import { getContextParticipants, validateConsolidatedPayload, validateExtractedPayload } from '../../src/extractor.js';
+import { buildAndInjectMemoryPrompt } from '../../src/injector.js';
+import { buildDigestPrompt as promptBuildDigestPrompt } from '../../src/prompt.js';
+import { addMemory, clearStateCache, getState, importMemoryData, loadCurrentState, promoteMemoryToWorldInfo, updateSettings } from '../../src/state.js';
+
+useSuite('acl');
+
+test('T3.1: 越权提权防护 (Scope Escalation Guard) 拦截将已有受限记忆提升为 world', () => {
+    const state = getState();
+    state.memories = [];
+    // 已有角色A的私密记忆
+    addMemory({ content: '角色A身怀藏宝图秘密', type: 'fact', scope: 'character', character: '角色A' });
+    
+    // 尝试以 world scope 录入高度相似内容
+    const escalated = addMemory({ content: '角色A身怀藏宝图秘密', type: 'fact', scope: 'world' });
+    assert.strictEqual(escalated.scope, MEMORY_SCOPE.CHARACTER, '检测到语义吻合时必须拦截权限提升，强制继承严格范围');
+}, 4);
+
+test('T3.2: shared 记忆的 known_by 不可被相似新条目扩大', () => {
+    const state = getState();
+    state.memories = [];
+    // 在群聊环境中（角色A与角色B均为会话合法成员），核验语义相似条目无法突破已有 ACL 扩大知情权
+    mockContext.groupId = 'grp_test_acl';
+    mockContext.groups = [{ id: 'grp_test_acl', members: ['角色A', '角色B'] }];
+    try {
+        addMemory({
+            content: '角色A知道藏宝图藏在枯井下',
+            type: 'fact',
+            scope: 'shared',
+            known_by: ['角色A']
+        });
+
+        const attemptedExpansion = addMemory({
+            content: '角色A知道藏宝图藏在枯井下',
+            type: 'fact',
+            scope: 'shared',
+            known_by: ['角色A', '角色B']
+        });
+
+        assert.deepStrictEqual(attemptedExpansion.known_by, ['角色A'], '模型不得通过新增同义条目让角色B获得知情权');
+        assert.strictEqual(state.memories.length, 1, '等价条目应收敛至已有 ACL，而非创建权限更宽的副本');
+    } finally {
+        delete mockContext.groupId;
+        delete mockContext.groups;
+    }
+}, 5);
+
+test('T3.3: character 私知不可借相似条目转移给另一角色', () => {
+    const state = getState();
+    state.memories = [];
+    mockContext.groupId = 'grp_test_acl';
+    mockContext.groups = [{ id: 'grp_test_acl', members: ['角色A', '角色B'] }];
+    try {
+        addMemory({ content: '角色A看过密诏原件', type: 'fact', scope: 'character', character: '角色A' });
+        const attemptedTransfer = addMemory({ content: '角色A看过密诏原件', type: 'fact', scope: 'character', character: '角色B' });
+
+        assert.strictEqual(attemptedTransfer.character, '角色A', '相似私知条目不得更换所属角色');
+        assert.deepStrictEqual(attemptedTransfer.known_by, ['角色A']);
+        assert.strictEqual(state.memories.length, 1);
+    } finally {
+        delete mockContext.groupId;
+        delete mockContext.groups;
+    }
+}, 6);
+
+test('T4: 角色私密记忆仅向该角色自身生成的上下文注入 (POV 路由)', () => {
+    const state = getState();
+    state.memories = [];
+    state.scene = {
+        location: '聚义厅',
+        in_scene_characters: ['角色A', '角色B', '玩家']
+    };
+
+    // 角色A的私密经历
+    addMemory({
+        content: '角色A暗中私藏了密信',
+        type: 'fact',
+        scope: 'character',
+        character: '角色A'
+    });
+
+    // 模拟当前生成目标为 角色B (characterId = 1)
+    mockContext.characterId = 1;
+    mockContext.this_chid = 1;
+    let promptB = buildAndInjectMemoryPrompt();
+    assert(!promptB.includes('角色A暗中私藏了密信'), '角色B生成时严禁获悉角色A的私密记忆！');
+
+    // 模拟当前生成目标为 角色A (characterId = 0)
+    mockContext.characterId = 0;
+    mockContext.this_chid = 0;
+    let promptA = buildAndInjectMemoryPrompt();
+    assert(promptA.includes('角色A暗中私藏了密信'), '角色A自身生成时应正常注入其私密记忆');
+}, 7);
+
+test('T4.1: 共享记忆要求生成目标必须在知情者列表 known_by 中，若在场有不知情者附加机密约束', () => {
+    const state = getState();
+    state.memories = [];
+    state.scene = {
+        location: '书房',
+        in_scene_characters: ['角色A', '角色B', '玩家']
+    };
+
+    // 角色A与玩家共享的机密 (角色B不知情)
+    addMemory({
+        content: '关于密道的地图线索',
+        type: 'fact',
+        scope: 'shared',
+        known_by: ['角色A', '玩家']
+    });
+
+    // 角色B生成
+    mockContext.characterId = 1;
+    let promptB = buildAndInjectMemoryPrompt();
+    assert(!promptB.includes('关于密道的地图线索'), '角色B不在知情者列表内，绝对不可注入！');
+
+    // 角色A生成
+    mockContext.characterId = 0;
+    let promptA = buildAndInjectMemoryPrompt();
+    assert(promptA.includes('关于密道的地图线索'), '角色A在知情列表中，应被注入');
+    assert(promptA.includes('保密提示') && promptA.includes('角色B'), '现场存在不知情者角色B，应包含保密提示');
+}, 8);
+
+test('T4.2: 生成主体无法确定时，Fail-Closed 保守拒绝注入私密/共享记忆，仅注入公共常识', () => {
+    const state = getState();
+    state.memories = [];
+    state.scene = { in_scene_characters: ['角色A', '角色B'] };
+    addMemory({ content: '私密日记', type: 'fact', scope: 'character', character: '角色A' });
+    addMemory({ content: '私下密谈', type: 'fact', scope: 'shared', known_by: ['角色A'] });
+    addMemory({ content: '天下大治', type: 'fact', scope: 'world' });
+
+    // 模拟无法确定生成主体的旁白环境
+    mockContext.characterId = null;
+    mockContext.this_chid = null;
+    mockContext.name2 = null;
+    mockContext.groupId = 'group_123';
+
+    let prompt = buildAndInjectMemoryPrompt();
+    assert(!prompt.includes('私密日记'), '未知主体不可注入私密');
+    assert(!prompt.includes('私下密谈'), '未知主体不可注入共享');
+    assert(prompt.includes('天下大治'), '公共世界常识正常注入');
+
+    // 恢复环境
+    mockContext.characterId = 0;
+    mockContext.this_chid = 0;
+    mockContext.name2 = '角色A';
+    mockContext.groupId = null;
+}, 9);
+
+test('T17: 模型提炼输出中包含非参与者的 known_by / character 时触发 ACL 拦截并拒绝入库', () => {
+    const allowed = new Set(['玩家', '角色A']);
+    const payload = {
+        new_memories: [
+            {
+                content: '角色A和局外人隐秘交谈',
+                type: 'fact',
+                scope: 'shared',
+                known_by: ['角色A', '局外人C'] // 局外人C不在参与者名单中
+            },
+            {
+                content: '局外人C的私密想法',
+                type: 'fact',
+                scope: 'character',
+                character: '局外人C' // 局外人C不在名单中
+            },
+            {
+                content: '合法共享记忆',
+                type: 'fact',
+                scope: 'shared',
+                known_by: ['角色A', '玩家']
+            }
+        ]
+    };
+    const validated = validateExtractedPayload(payload, [], allowed);
+    assert(validated, '校验器应返回合法部分');
+    assert.strictEqual(validated.new_memories.length, 1, '非法成员条目必须被剔除');
+    assert.strictEqual(validated.new_memories[0].content, '合法共享记忆');
+}, 17);
+
+test('T30: 角色私密与共享记忆即便具备 100% 语义相似度，未授权角色也绝对无法获悉', () => {
+    updateSettings({
+        mode: 'async',
+        maxTotalMemoryTokens: 450,
+        semanticRetrievalEnabled: true
+    });
+
+    const state = getState();
+    state.memories = [];
+    state.scene = {
+        location: '暗室',
+        in_scene_characters: ['角色A', '角色B', '玩家']
+    };
+
+    // 角色A私密记忆
+    addMemory({
+        content: '角色A私藏了绝密藏宝图',
+        type: 'fact',
+        scope: 'character',
+        character: '角色A',
+        trigger_keys: ['藏宝图']
+    });
+
+    // 构造与记忆 100% 吻合的对话
+    mockContext.chat = [
+        { is_user: true, mes: '角色A私藏了绝密藏宝图' }
+    ];
+
+    // 角色B生成时，尽管语义吻合度极高，绝对严禁注入角色A的私密记忆！
+    mockContext.characterId = 1; // 角色B
+    mockContext.this_chid = 1;
+    const promptB = buildAndInjectMemoryPrompt();
+    assert(!promptB.includes('藏宝图'), '角色B生成时即便语义 100% 吻合也绝对严禁注入角色A私密记忆！');
+
+    // 角色A生成时，正常注入
+    mockContext.characterId = 0; // 角色A
+    mockContext.this_chid = 0;
+    const promptA = buildAndInjectMemoryPrompt();
+    assert(promptA.includes('藏宝图'), '角色A自身生成时应正常注入');
+
+    // 恢复聊天上下文
+    mockContext.chat = [
+        { is_user: true, mes: '你好！' },
+        { is_user: false, name: '角色A', mes: '你好，很高兴见到你。' }
+    ];
+}, 30);
+
+test('T36: 世界书关联记忆若设为 character/shared，未授权角色或未知主体绝对不可获悉 (Fail-Closed)', () => {
+    const state = getState();
+    state.memories = [];
+    updateSettings({
+        enabled: true,
+        mode: 'async',
+        worldBookIntegrationEnabled: true,
+        maxTotalMemoryTokens: 500
+    });
+
+    // 角色A的私密记忆，但关联了公共世界书条目“断钢圣剑”
+    addMemory({
+        type: 'fact',
+        content: '角色A独自知晓圣剑内部藏有一张密信',
+        trigger_keys: ['断钢圣剑'],
+        scope: 'character',
+        character: '角色A',
+        status: MEMORY_STATUS.TRIGGERED,
+        lorebook_ref: {
+            entry_uid: 1,
+            entry_name: '断钢圣剑'
+        }
+    });
+
+    // 语料中出现圣剑
+    mockContext.chat = [
+        { is_user: true, mes: '关于断钢圣剑你了解多少？' }
+    ];
+
+    // 1. 角色B生成时，即便命中世界书条目且余弦相似度极高，绝对严禁注入角色A的私知
+    mockContext.characterId = 1; // 角色B
+    mockContext.this_chid = 1;
+    const promptB = buildAndInjectMemoryPrompt();
+    assert(!promptB.includes('密信'), '角色B生成时严禁注入角色A私密世界书关联记忆！');
+
+    // 2. 旁白/未知主体生成时，Fail-Closed 保守拒绝注入
+    mockContext.characterId = null;
+    mockContext.this_chid = null;
+    mockContext.name2 = null;
+    mockContext.groupId = 'group_123';
+    const promptUnknown = buildAndInjectMemoryPrompt();
+    assert(!promptUnknown.includes('密信'), '主体未知时 Fail-Closed 保守拒绝注入私密世界书关联记忆！');
+
+    // 3. 角色A自身生成时，正常注入
+    mockContext.characterId = 0; // 角色A
+    mockContext.this_chid = 0;
+    mockContext.name2 = '角色A';
+    mockContext.groupId = null;
+    const promptA = buildAndInjectMemoryPrompt();
+    assert(promptA.includes('密信'), '角色A自身生成时应正常注入');
+    assert(promptA.includes('[世界书关联: 断钢圣剑]'), '包含世界书关联标签');
+}, 36);
+
+test('T42: 可信名单为空 (Set.size === 0) 时，受限范围记忆 (character/shared) Fail-Closed 拒绝，仅允许公共常识 (world)', () => {
+    const emptyParticipants = new Set([]);
+
+    const payload = {
+        new_memories: [
+            {
+                content: '角色A的私密计划',
+                type: 'fact',
+                scope: 'character',
+                character: '角色A'
+            },
+            {
+                content: '角色A和玩家的秘密约定',
+                type: 'statement',
+                scope: 'shared',
+                known_by: ['角色A', '玩家']
+            },
+            {
+                content: '帝国历342年爆发了大陆战争',
+                type: 'fact',
+                scope: 'world',
+                character: ''
+            }
+        ]
+    };
+
+    const validated = validateExtractedPayload(payload, [], emptyParticipants);
+    assert(validated, '校验器应返回结果');
+    assert.strictEqual(validated.new_memories.length, 1, '名单为空时，私密与共享记忆必须全部被拦截！');
+    assert.strictEqual(validated.new_memories[0].scope, 'world', '仅公共常识允许入库');
+    assert.strictEqual(validated.new_memories[0].content, '帝国历342年爆发了大陆战争');
+
+    // 测试归并路径的名单为空 Fail-Closed 校验
+    const sourceMems = [
+        { id: 'm1', content: '事实1', type: 'fact', scope: 'character', character: '角色A', status: 'triggered', lifecycle: 'active' },
+        { id: 'm2', content: '事实2', type: 'fact', scope: 'character', character: '角色A', status: 'triggered', lifecycle: 'active' },
+        { id: 'w1', content: '公共1', type: 'fact', scope: 'world', status: 'triggered', lifecycle: 'active' },
+        { id: 'w2', content: '公共2', type: 'fact', scope: 'world', status: 'triggered', lifecycle: 'active' }
+    ];
+
+    const consolidateCharPayload = {
+        consolidated: [
+            {
+                content: '归并角色私密事实',
+                type: 'fact',
+                scope: 'character',
+                character: '角色A',
+                supersedes: ['m1', 'm2']
+            }
+        ]
+    };
+    const consolidateCharRes = validateConsolidatedPayload(consolidateCharPayload, sourceMems, emptyParticipants);
+    assert.strictEqual(consolidateCharRes, null, '可信名单为空时，角色受限的归并条目必须被拒绝');
+
+    const consolidateWorldPayload = {
+        consolidated: [
+            {
+                content: '归并公共历史事实',
+                type: 'fact',
+                scope: 'world',
+                supersedes: ['w1', 'w2']
+            }
+        ]
+    };
+    const consolidateWorldRes = validateConsolidatedPayload(consolidateWorldPayload, sourceMems, emptyParticipants);
+    assert(consolidateWorldRes, '公共事实归并不受角色名单限制');
+    assert.strictEqual(consolidateWorldRes.consolidated.length, 1);
+}, 42);
+
+test('T60: 权威参与者白名单严格隔离 (单聊/群聊模式坚决排除角色库中未参战角色)', () => {
+    // 场景 A: 单聊模式 (1-on-1 Chat)
+    // 角色库包含角色A、角色B、角色C，但当前仅与角色A单聊 (characterId = 0, name2 = '角色A')
+    const singleCtx = {
+        name1: '玩家',
+        name2: '角色A',
+        characterId: 0,
+        groupId: null,
+        characters: [
+            { name: '角色A', avatar: 'charA.png' },
+            { name: '角色B', avatar: 'charB.png' },
+            { name: '角色C', avatar: 'charC.png' }
+        ]
+    };
+
+    const singleParts = getContextParticipants(singleCtx);
+    assert.strictEqual(singleParts.has('玩家'), true, '玩家必须在白名单内');
+    assert.strictEqual(singleParts.has('角色A'), true, '当前激活角色A必须在白名单内');
+    assert.strictEqual(singleParts.has('角色B'), false, '单聊模式下，未参聊的角色B严禁进入白名单');
+    assert.strictEqual(singleParts.has('角色C'), false, '单聊模式下，未参聊的角色C严禁进入白名单');
+
+    // 测试 Schema 拒绝：模型尝试在单聊中为局外角色B建立 private 记忆
+    const payloadB = {
+        new_memories: [{ content: '角色B在暗中监视', type: 'fact', scope: 'character', character: '角色B' }]
+    };
+    const resB = validateExtractedPayload(payloadB, [], singleParts);
+    assert.strictEqual(resB.new_memories.length, 0, '模型为局外角色B生成的私密记忆必须被 ACL 拦截丢弃');
+
+    // 测试 Schema 拒绝：模型尝试在单聊中将记忆分享给局外角色C (known_by)
+    const payloadShared = {
+        new_memories: [{ content: '秘密据点位置', type: 'fact', scope: 'shared', known_by: ['角色A', '角色C'] }]
+    };
+    const resShared = validateExtractedPayload(payloadShared, [], singleParts);
+    assert.strictEqual(resShared.new_memories.length, 0, '共享记忆知情者中包含局外角色C时必须被 ACL 拦截丢弃');
+
+    // 场景 B: 群聊模式 (Group Chat)
+    // 当前群聊包含角色A、角色B，但角色C依然不在群内
+    const groupCtx = {
+        name1: '玩家',
+        groupId: 'group_test_01',
+        groups: [
+            { id: 'group_test_01', name: '探索小队', members: ['charA.png', 'charB.png'] }
+        ],
+        characters: [
+            { name: '角色A', avatar: 'charA.png' },
+            { name: '角色B', avatar: 'charB.png' },
+            { name: '角色C', avatar: 'charC.png' }
+        ]
+    };
+
+    const groupParts = getContextParticipants(groupCtx);
+    assert.strictEqual(groupParts.has('玩家'), true);
+    assert.strictEqual(groupParts.has('角色A'), true, '群成员角色A应在白名单内');
+    assert.strictEqual(groupParts.has('角色B'), true, '群成员角色B应在白名单内');
+    assert.strictEqual(groupParts.has('角色C'), false, '非群成员角色C绝不可进入群白名单');
+}, 60);
+
+test('T61: 现场叙事角色与授权凭证彻底解耦 (模型生成的现场角色绝不可获得知情权与归属权)', () => {
+    const ctx = {
+        name1: '玩家',
+        name2: '角色A',
+        characterId: 0,
+        groupId: null,
+        characters: [{ name: '角色A' }]
+    };
+
+    // 现场描述中存在模型生成的临时 NPC 与局外人物
+    const stateWithNpc = {
+        scene: {
+            in_scene_characters: ['角色A', '酒馆老板NPC', '神秘黑衣刺客']
+        }
+    };
+
+    const parts = getContextParticipants(ctx, stateWithNpc);
+    assert.strictEqual(parts.has('玩家'), true);
+    assert.strictEqual(parts.has('角色A'), true);
+    assert.strictEqual(parts.has('酒馆老板NPC'), false, '模型现场描述中的 NPC 绝不可被吸收为可信授权者');
+    assert.strictEqual(parts.has('神秘黑衣刺客'), false, '模型生成的现场人物绝不可作为授权凭证');
+
+    // 模型尝试向神秘黑衣刺客赋予已知权 (known_by)
+    const payloadNpc = {
+        new_memories: [
+            {
+                content: '密道地图在城西古井',
+                type: 'fact',
+                scope: 'shared',
+                known_by: ['角色A', '神秘黑衣刺客']
+            },
+            {
+                content: '老板私藏假酒',
+                type: 'fact',
+                scope: 'character',
+                character: '酒馆老板NPC'
+            }
+        ]
+    };
+
+    const res = validateExtractedPayload(payloadNpc, [], parts);
+    assert.strictEqual(res.new_memories.length, 0, '模型借由现场名单试图扩大知情权限必须全部被 Fail-Closed 拦截');
+}, 61);
+
+test('T72: 统一 ACL 判定层核心功能单元测试 (validateMemoryAcl Fail-Closed 与权限准入)', () => {
+    const participants = new Set(['玩家', '角色A']);
+
+    // 1. 非法 scope 拒绝
+    const resInvalidScope = validateMemoryAcl({ scope: 'unknown_scope' }, participants);
+    assert.strictEqual(resInvalidScope.allowed, false);
+    assert.strictEqual(resInvalidScope.code, 'INVALID_SCOPE');
+
+    // 2. 角色私密记忆缺失归属角色拒绝
+    const resMissingChar = validateMemoryAcl({ scope: 'character', character: '' }, participants);
+    assert.strictEqual(resMissingChar.allowed, false);
+    assert.strictEqual(resMissingChar.code, 'MISSING_CHARACTER');
+
+    // 3. 共享机密记忆缺少知情者拒绝
+    const resEmptyKnownBy = validateMemoryAcl({ scope: 'shared', known_by: [] }, participants);
+    assert.strictEqual(resEmptyKnownBy.allowed, false);
+    assert.strictEqual(resEmptyKnownBy.code, 'EMPTY_KNOWN_BY');
+
+    // 4. 角色私密记忆归属未参战角色拒绝
+    const resUnauthChar = validateMemoryAcl({ scope: 'character', character: '无关路人' }, participants);
+    assert.strictEqual(resUnauthChar.allowed, false);
+    assert.strictEqual(resUnauthChar.code, 'UNAUTHORIZED_CHAR');
+
+    // 5. 共享记忆包含未参战知情者拒绝
+    const resUnauthKnown = validateMemoryAcl({ scope: 'shared', known_by: ['角色A', '敌方间谍'] }, participants);
+    assert.strictEqual(resUnauthKnown.allowed, false);
+    assert.strictEqual(resUnauthKnown.code, 'UNAUTHORIZED_KNOWN_BY');
+
+    // 6. 空名单 Fail-Closed：受限范围记忆全拒绝
+    const resEmptyPartPriv = validateMemoryAcl({ scope: 'character', character: '角色A' }, new Set());
+    assert.strictEqual(resEmptyPartPriv.allowed, false);
+    assert.strictEqual(resEmptyPartPriv.code, 'EMPTY_PARTICIPANTS');
+
+    // 7. 公共记忆在空名单或有效名单下均允许
+    const resWorld = validateMemoryAcl({ scope: 'world' }, new Set());
+    assert.strictEqual(resWorld.allowed, true);
+    assert.strictEqual(resWorld.code, 'OK');
+
+    // 8. 规范化收敛：带有角色的 world 记忆自动收敛为 character，避免越权逃逸
+    const resWorldWithChar = validateMemoryAcl({ scope: 'world', character: '角色A' }, participants);
+    assert.strictEqual(resWorldWithChar.allowed, true);
+    assert.strictEqual(resWorldWithChar.normalizedScope, MEMORY_SCOPE.CHARACTER);
+}, 72);
+
+test('T73: 统一数据准入规范化流水线测试 (normalizeAndValidateMemory 数据净化与强类型)', () => {
+    const participants = new Set(['玩家', '角色A']);
+
+    // 1. 空内容或非对象拦截
+    assert.strictEqual(normalizeAndValidateMemory(null).valid, false);
+    assert.strictEqual(normalizeAndValidateMemory({ content: '' }).valid, false);
+    assert.strictEqual(normalizeAndValidateMemory({ content: '   ' }).valid, false);
+
+    // 2. 超长内容安全截断 (默认 150 字符)
+    const longText = 'A'.repeat(200);
+    const resLong = normalizeAndValidateMemory({ content: longText, scope: 'world' }, { participants });
+    assert.strictEqual(resLong.valid, true);
+    assert.strictEqual(resLong.memory.content.length, 150);
+
+    // 3. 非法类型强拦截 (Fail-Closed: 严禁自动降级为 fact)
+    const resBadType = normalizeAndValidateMemory({ content: '测试正文', type: 'hacked_type' }, { participants });
+    assert.strictEqual(resBadType.valid, false);
+    assert.ok(resBadType.reason.includes('非法'));
+
+    // 4. trigger_keys 清洗规范化
+    const resKeys = normalizeAndValidateMemory({
+        content: '触发词清洗测试',
+        scope: 'world',
+        trigger_keys: ['  钥匙A  ', '钥匙A', '', 123, null, '钥匙B']
+    }, { participants });
+    assert.strictEqual(resKeys.valid, true);
+    assert.deepStrictEqual(resKeys.memory.trigger_keys, ['钥匙A', '钥匙B']);
+
+    // 5. 权限不合规时返回 aclRejected 标志
+    const resAclFail = normalizeAndValidateMemory({
+        content: '角色C的秘密',
+        scope: 'character',
+        character: '角色C'
+    }, { participants });
+    assert.strictEqual(resAclFail.valid, false);
+    assert.strictEqual(resAclFail.aclRejected, true);
+}, 73);
+
+test('T74: 数据来源与可信度解耦测试 (提炼、导入、录入三端遵循完全同一 ACL 判定边界)', () => {
+    const state = getState();
+    state.memories = [];
+    // 当前单聊环境：仅 玩家 与 角色A 具有权限
+    const maliciousItem = {
+        id: 'mem_malicious_source',
+        type: 'fact',
+        content: '来自未参战角色B的私密日记',
+        scope: 'character',
+        character: '角色B'
+    };
+
+    // 入口 1: AI 提炼入口 (validateExtractedPayload)
+    const digestPayload = {
+        new_memories: [maliciousItem]
+    };
+    const digestResult = validateExtractedPayload(digestPayload, state.memories);
+    assert.strictEqual(digestResult.new_memories.length, 0, 'AI 提炼入口必须拦截未参战角色的私密记忆');
+
+    // 入口 2: 备份导入入口 (importMemoryData - merge 模式)
+    const importResult = importMemoryData({
+        version: '0.1.28',
+        memories: [maliciousItem]
+    }, 'merge');
+    assert.strictEqual(importResult.imported, 0, '备份导入入口必须拒绝未参战角色的私密记忆');
+    assert.strictEqual(importResult.aclRejected, 1, '备份导入入口记录 1 条 ACL 拦截');
+    assert.strictEqual(state.memories.length, 0);
+
+    // 入口 3: 手工/状态写入入口 (addMemory)
+    const addResult = addMemory(maliciousItem);
+    assert.strictEqual(addResult, null, 'addMemory 必须拦截未参战角色的私密记忆');
+    assert.strictEqual(state.memories.length, 0, '三端入口均不可突破一致性 ACL 门禁');
+}, 74);
+
+test('T75: checkAclEscalation 越权提权防线与继承性测试', () => {
+    // 场景 1: character 私密试图提升为 world 公共
+    const privMem = { id: 'mem_priv_1', scope: 'character', character: '角色A', known_by: ['角色A'] };
+    const escWorld = checkAclEscalation(privMem, { scope: 'world' });
+    assert.strictEqual(escWorld.violated, true);
+    assert.strictEqual(escWorld.inheritedAcl.scope, MEMORY_SCOPE.CHARACTER);
+    assert.strictEqual(escWorld.inheritedAcl.character, '角色A');
+
+    // 场景 2: shared 共享试图扩大知情者范围
+    const sharedMem = { id: 'mem_sh_1', scope: 'shared', known_by: ['角色A'] };
+    const escKnown = checkAclEscalation(sharedMem, { scope: 'shared', known_by: ['角色A', '角色B'] });
+    assert.strictEqual(escKnown.violated, true);
+    assert.deepStrictEqual(escKnown.inheritedAcl.known_by, ['角色A']);
+
+    // 场景 3: character 私密试图转移给其他角色
+    const escCharTransfer = checkAclEscalation(privMem, { scope: 'character', character: '角色B' });
+    assert.strictEqual(escCharTransfer.violated, true);
+    assert.strictEqual(escCharTransfer.inheritedAcl.character, '角色A');
+
+    // 场景 4: world 公共收敛为 character 私密（权限收紧，不构成越权提权）
+    const worldMem = { id: 'mem_w_1', scope: 'world' };
+    const tightenScope = checkAclEscalation(worldMem, { scope: 'character', character: '角色A' });
+    assert.strictEqual(tightenScope.violated, false);
+}, 75);
+
+testAsync('T76: 统一安全审计日志环形缓冲区测试 (recordAclAudit 容量保护与事件留痕)', async () => {
+    const state = getState();
+    state.memories = [];
+    state.acl_audit_log = [];
+
+    // 1. 模拟写入普通审计事件
+    recordAclAudit(state, 'test_event', { detail: '测试审计' });
+    assert.strictEqual(state.acl_audit_log.length, 1);
+    assert.strictEqual(state.acl_audit_log[0].action, 'test_event');
+    assert.ok(state.acl_audit_log[0].timestamp);
+
+    // 2. 模拟世界书升格操作，触发 promote_world_info 审计留痕
+    const testMem = {
+        id: 'mem_audit_promo',
+        content: '血色要塞防守图纸',
+        scope: 'character',
+        character: '角色A',
+        known_by: ['角色A']
+    };
+    state.memories.push(testMem);
+
+    mockContext.saveWorldInfo = async () => true;
+    mockContext.loadWorldInfo = async () => ({ entries: {} });
+
+    await promoteMemoryToWorldInfo('mem_audit_promo', { bookName: '测试设定集' });
+    const promoAudit = state.acl_audit_log.find(a => a.action === 'promote_world_info');
+    assert.ok(promoAudit, '世界书升格操作必须在 acl_audit_log 中记录审计');
+    assert.strictEqual(promoAudit.details.fromScope, 'character');
+    assert.strictEqual(promoAudit.details.character, '角色A');
+
+    // 3. 环形缓冲区上限保护 (30 条硬上限)
+    for (let i = 0; i < 40; i++) {
+        recordAclAudit(state, 'flood_test', { i });
+    }
+    assert.strictEqual(state.acl_audit_log.length, 30, '审计日志必须维持在 30 条环形缓冲区硬上限内');
+    assert.strictEqual(state.acl_audit_log[29].details.i, 39, '最新审计记录应始终位于缓冲区末尾');
+}, 76);
+
+test('T78: 准出端 POV 访问控制单元测试 (canRecipientAccessMemory 权限判定、在场核验与保密提示)', () => {
+    const inScene = ['角色A', '角色B', '玩家'];
+
+    // 1. world 公共记忆：任何主体或未知主体均放行
+    const worldMem = { scope: 'world', content: '天下大势' };
+    assert.strictEqual(canRecipientAccessMemory(worldMem, '角色A', inScene).allowed, true);
+    assert.strictEqual(canRecipientAccessMemory(worldMem, null, inScene).allowed, true);
+
+    // 2. Fail-Closed: 生成主体未知时拒绝私密与共享记忆
+    const privMem = { scope: 'character', character: '角色A', content: '角色A日记' };
+    const sharedMem = { scope: 'shared', known_by: ['角色A'], content: '地下密道' };
+    assert.strictEqual(canRecipientAccessMemory(privMem, null, inScene).allowed, false);
+    assert.strictEqual(canRecipientAccessMemory(sharedMem, null, inScene).allowed, false);
+
+    // 3. character 私密：仅归属者本人作为 POV 且在场时放行
+    assert.strictEqual(canRecipientAccessMemory(privMem, '角色A', inScene).allowed, true);
+    const wrongCharRes = canRecipientAccessMemory(privMem, '角色B', inScene);
+    assert.strictEqual(wrongCharRes.allowed, false);
+    assert.ok(wrongCharRes.reason.includes('不匹配'));
+
+    // 4. character 私密：归属角色不在物理现场时拒绝 (物理在场核验)
+    const absentRes = canRecipientAccessMemory(privMem, '角色A', ['角色B', '玩家']);
+    assert.strictEqual(absentRes.allowed, false);
+    assert.ok(absentRes.reason.includes('不在物理现场名单中'));
+
+    // 5. shared 共享：知情者在场放行，并向现场其他不知情角色计算保密提示
+    const resSharedWithOutsiders = canRecipientAccessMemory(
+        sharedMem,
+        '角色A',
+        inScene,
+        { userName: '玩家' }
+    );
+    assert.strictEqual(resSharedWithOutsiders.allowed, true);
+    assert.ok(resSharedWithOutsiders.extraWarning.includes('角色B'));
+    assert.ok(resSharedWithOutsiders.extraWarning.includes('切勿透露此秘密'));
+
+    // 6. shared 共享：不知情者作为 POV 生成时坚决拦截
+    const resUnaware = canRecipientAccessMemory(sharedMem, '角色B', inScene);
+    assert.strictEqual(resUnaware.allowed, false);
+    assert.ok(resUnaware.reason.includes('不在知情者列表'));
+}, 78);
+
+test('T80: 访问控制层双向对称性契约验证 (Ingress 准入与 Egress 准出权限边界严格等价)', () => {
+    // 构造一个由未参战角色持有的恶意记忆
+    const rogueMem = {
+        id: 'mem_rogue_shadow',
+        content: '深渊刺客的密令',
+        type: 'fact',
+        scope: 'character',
+        character: '刺客X',
+        status: 'triggered',
+        lifecycle: 'active'
+    };
+
+    const participants = new Set(['玩家', '角色A']);
+
+    // 1. 准入验证 (Ingress): validateMemoryAcl 坚决拦截
+    const ingressCheck = validateMemoryAcl(rogueMem, participants);
+    assert.strictEqual(ingressCheck.allowed, false, '准入端必须拒绝未参战角色的私密记忆');
+    assert.strictEqual(ingressCheck.code, 'UNAUTHORIZED_CHAR');
+
+    // 2. 准出验证 (Egress): canRecipientAccessMemory 坚决拦截
+    // 假设该数据被异常手段绕过写入内存，当角色A生成时
+    const egressCheckA = canRecipientAccessMemory(rogueMem, '角色A', ['角色A', '玩家']);
+    assert.strictEqual(egressCheckA.allowed, false, '准出端绝对禁止向无关角色注入未授权记忆');
+
+    // 当刺客X生成时，因其不在现场或参与者名单中
+    const egressCheckX = canRecipientAccessMemory(rogueMem, '刺客X', ['角色A', '玩家']);
+    assert.strictEqual(egressCheckX.allowed, false, '准出端核验在场物理名单拦截刺客X');
+}, 80);
+
+test('T106: 现场明确无人 sceneChars = [] 严格物理在场核验防御测试 (Fail-Closed 杜绝泄露与端到端注入压制)', () => {
+    const memChar = { id: 'm-char-t106', scope: MEMORY_SCOPE.CHARACTER, character: '角色A', content: '角色A独有私密记忆', status: MEMORY_STATUS.PINNED, lifecycle: MEMORY_LIFECYCLE.ACTIVE };
+    const memShared = { id: 'm-shared-t106', scope: MEMORY_SCOPE.SHARED, character: '角色A', known_by: ['角色A', '角色B'], content: '双人机密', status: MEMORY_STATUS.PINNED, lifecycle: MEMORY_LIFECYCLE.ACTIVE };
+    const memWorld = { id: 'm-world-t106', scope: MEMORY_SCOPE.WORLD, content: '公开常识', status: MEMORY_STATUS.PINNED, lifecycle: MEMORY_LIFECYCLE.ACTIVE };
+
+    // 单元断言 1: sceneChars = [] (明确现场空无一人)
+    const emptyScene = [];
+    const resCharEmpty = canRecipientAccessMemory(memChar, '角色A', emptyScene, { requireInScene: true });
+    assert.strictEqual(resCharEmpty.allowed, false, '现场明确无人时，私密记忆必须被拦截拒绝注入');
+    assert.ok(resCharEmpty.reason.includes('不在物理现场'), '拒绝理由必须指出不在物理现场');
+
+    const resSharedEmpty = canRecipientAccessMemory(memShared, '角色A', emptyScene, { requireInScene: true });
+    assert.strictEqual(resSharedEmpty.allowed, false, '现场明确无人时，共享记忆必须被拦截拒绝注入');
+    assert.ok(resSharedEmpty.reason.includes('不在物理现场'), '拒绝理由必须指出不在物理现场');
+
+    // 世界常识不受物理现场限制
+    const resWorldEmpty = canRecipientAccessMemory(memWorld, '角色A', emptyScene, { requireInScene: true });
+    assert.strictEqual(resWorldEmpty.allowed, true, '全域世界常识在空现场依然可注入');
+
+    // 单元断言 2: 接收主体角色A不在现场 (现场只有角色B)
+    const resRecipientNotInScene = canRecipientAccessMemory(memChar, '角色A', ['角色B'], { requireInScene: true });
+    assert.strictEqual(resRecipientNotInScene.allowed, false, '生成主体不在现场名单中必须被拦截');
+
+    // 单元断言 3: sceneChars = null (未知现场，跳过物理核验)
+    const resCharNull = canRecipientAccessMemory(memChar, '角色A', null, { requireInScene: true });
+    assert.strictEqual(resCharNull.allowed, true, '未知现场 (null) 时跳过物理在场校验');
+
+    // 单元断言 4: 角色A正常在场
+    const resCharInScene = canRecipientAccessMemory(memChar, '角色A', ['角色A', '玩家'], { requireInScene: true });
+    assert.strictEqual(resCharInScene.allowed, true, '角色在场时正常注入');
+
+    // 端到端断言 5: buildAndInjectMemoryPrompt 完整流水线在空现场 [] 时的实战注入压制
+    const state = getState();
+    state.scene = {
+        location: '空无一人的神秘神庙',
+        in_scene_characters: [] // 明确记录现场无人
+    };
+    state.memories = [memChar, memShared, memWorld];
+    mockContext.characters = [{ name: '角色A' }];
+    mockContext.this_chid = 0;
+    let injected = '';
+    mockContext.setExtensionPrompt = (key, prompt) => {
+        if (key === 'PERSISTENT_MEMORY_INJECT') {
+            injected = prompt;
+        }
+    };
+
+    const resPrompt = buildAndInjectMemoryPrompt();
+    const finalInjected = injected || resPrompt || '';
+
+    assert.ok(finalInjected.includes('公开常识'), '全域世界常识必须正常进入提示词');
+    assert.ok(!finalInjected.includes('角色A独有私密记忆'), '空现场 [] 时私密记忆绝不能注入提示词');
+    assert.ok(!finalInjected.includes('双人机密'), '空现场 [] 时共享记忆绝不能注入提示词');
+}, 106);
+
+test('T110: 群聊模式感知 ST 原生角色禁用/静音与动态离场契约测试 (disabled_members 自动过滤、准入拦截与在场保密约束)', () => {
+    const origCtx = { ...mockContext };
+    try {
+        // 构造具备禁用/静音角色的群聊环境
+        mockContext.groupId = 'group_team_t110';
+        mockContext.groups = [
+            {
+                id: 'group_team_t110',
+                name: '冒险者公会',
+                members: ['charA.png', 'charB.png', 'charC.png'],
+                disabled_members: ['charC.png'] // 角色C处于酒馆禁用/静音状态
+            }
+        ];
+        mockContext.characters = [
+            { name: '角色A', avatar: 'charA.png' },
+            { name: '角色B', avatar: 'charB.png' },
+            { name: '角色C', avatar: 'charC.png' }
+        ];
+        mockContext.name1 = '玩家';
+
+        // 1. 验证 getContextParticipants 自动排除 disabled_members
+        const participants = getContextParticipants(mockContext);
+        assert.ok(participants.has('玩家'), '有效参战者必须包含玩家');
+        assert.ok(participants.has('角色A'), '有效参战者必须包含激活角色A');
+        assert.ok(participants.has('角色B'), '有效参战者必须包含激活角色B');
+        assert.ok(!participants.has('角色C'), '被静音/禁用的角色C必须被从有效参战者名单中剔除');
+
+        // 2. 验证数据准入层对已禁用角色的拦截
+        const memPrivC = {
+            scope: 'character',
+            character: '角色C',
+            content: '角色C个人的私密日记',
+            type: 'fact'
+        };
+        const aclRes = validateMemoryAcl(memPrivC, null, { context: mockContext });
+        assert.strictEqual(aclRes.allowed, false, '不可向已被静音/禁用的角色赋予新记忆归属');
+        assert.ok(aclRes.reason.includes('超出当前会话实际参与者名单'));
+
+        // 3. 验证端到端提示词注入中动态离场与静音感知 (In-Scene Presence Filter)
+        const state = getState();
+        state.scene = {
+            location: '公会酒馆大厅',
+            in_scene_characters: ['角色A', '角色B', '角色C'] // 现场记录包含C，但C已被静音
+        };
+        // 角色A和角色C的机密记忆 (角色B不知情)
+        const sharedAC = {
+            id: 'mem_shared_ac',
+            type: 'fact',
+            scope: 'shared',
+            known_by: ['角色A', '角色C'],
+            content: '角色A和角色C密谋探索禁地',
+            status: 'pinned',
+            lifecycle: 'active'
+        };
+        state.memories = [sharedAC];
+
+        // 当前由角色A生成 (POV: 角色A)
+        updateSettings({ injectionTemplate: 'standard' });
+        mockContext.characterId = 0;
+        mockContext.this_chid = 0;
+        mockContext.name2 = '角色A';
+
+        let injected = '';
+        mockContext.setExtensionPrompt = (key, prompt) => {
+            if (key === 'PERSISTENT_MEMORY_INJECT') injected = prompt;
+        };
+
+        buildAndInjectMemoryPrompt();
+
+        // 核心断言：
+        // A. 在场角色必须过滤掉被静音的角色C，仅保留角色A与角色B
+        assert.ok(!injected.includes('角色C、') && !injected.includes('、角色C') && !injected.includes('在场角色: 角色C'), '在场角色展示中必须过滤已禁用的角色C');
+        // B. 角色A作为生成主体在场，但知情者C已被静音离场，现场只有不知情者角色B，必须附加保密约束标记！
+        assert.ok(injected.includes('角色A和角色C密谋探索禁地'), '角色A自身生成的提示词中应包含其知晓的机密');
+        assert.ok(injected.includes('保密提示') && injected.includes('角色B'), '现场存在不知情者角色B时必须自动附加保密提示');
+
+        // 4. 验证 prompt.js 离场感知指引
+        const promptText = promptBuildDigestPrompt('', '', '', 450, 150);
+        assert.ok(promptText.includes('in_scene_characters 必须忠实反映当前物理空间内正在场的角色名单'), '提炼提示词中必须包含在场与离场感知指引');
+        assert.ok(promptText.includes('必须从 in_scene_characters 中果断剔除'), '提示词必须强调剔除中途离场角色');
+    } finally {
+        Object.assign(mockContext, origCtx);
+        clearStateCache();
+        loadCurrentState();
+    }
+}, 110);
+
+test('T148: 会话参与者别名消歧与角色卡前缀包含 ACL 准入与 POV 准出闭环 (解决柳如烟/拜金表姐柳如烟误拦截)', () => {
+    const participants = new Set(['玩家', '拜金表姐柳如烟']);
+    const opts = { userName: '玩家' };
+
+    // 1. resolveCanonicalParticipant 核心消歧能力
+    assert.strictEqual(resolveCanonicalParticipant('柳如烟', participants, opts), '拜金表姐柳如烟', '子串角色名应映射至完整卡片名');
+    assert.strictEqual(resolveCanonicalParticipant('{{user}}', participants, opts), '玩家', '{{user}} 占位符应映射至玩家名');
+    assert.strictEqual(resolveCanonicalParticipant('玩家', participants, opts), '玩家', '玩家名全等匹配');
+    assert.strictEqual(resolveCanonicalParticipant('【女仆】艾米莉', new Set(['玩家', '艾米莉']), opts), '艾米莉', '装饰符应自动清洗匹配');
+    assert.strictEqual(resolveCanonicalParticipant('路人甲', participants, opts), null, '会话外部无关角色应返回 null');
+
+    // 2. 准入验证 (Ingress ACL): validateMemoryAcl
+    // 2.1 角色私密记忆中，提取的 character: "柳如烟" 应成功规范化并通过
+    const privCand = {
+        scope: 'character',
+        character: '柳如烟',
+        content: '私密日记条目'
+    };
+    const privRes = validateMemoryAcl(privCand, participants, opts);
+    assert.strictEqual(privRes.allowed, true, '柳如烟应被判定为合法归属');
+    assert.strictEqual(privRes.normalizedCharacter, '拜金表姐柳如烟', '私密记忆归属应自动规范化为权威角色全名');
+
+    // 2.2 共享机密记忆中，known_by: ["{{user}}", "柳如烟"] 应成功通过
+    const sharedCand = {
+        scope: 'shared',
+        known_by: ['{{user}}', '柳如烟'],
+        content: '共同秘密'
+    };
+    const sharedRes = validateMemoryAcl(sharedCand, participants, opts);
+    assert.strictEqual(sharedRes.allowed, true, '共享机密参与者应全部合法通过');
+    assert.deepStrictEqual(sharedRes.normalizedKnownBy, ['玩家', '拜金表姐柳如烟'], '知情者列表应规范化为权威名单');
+
+    // 2.3 恶意/无关角色入侵：依然坚决拦截
+    const rogueCand = {
+        scope: 'character',
+        character: '完全无关陌生人',
+        content: '试图注入记忆'
+    };
+    const rogueRes = validateMemoryAcl(rogueCand, participants, opts);
+    assert.strictEqual(rogueRes.allowed, false, '无关角色私密记忆必须被拦截');
+    assert.strictEqual(rogueRes.code, 'UNAUTHORIZED_CHAR');
+
+    // 3. 准出验证 (Egress POV Routing): canRecipientAccessMemory
+    const privMem = {
+        id: 'mem-test-alias-priv',
+        scope: 'character',
+        character: '拜金表姐柳如烟',
+        content: '拜金表姐的真实心声'
+    };
+    // 3.1 生成主体为 short name "柳如烟" 时，有权访问 "拜金表姐柳如烟" 的私密记忆
+    const povResShort = canRecipientAccessMemory(privMem, '柳如烟', ['柳如烟', '玩家'], opts);
+    assert.strictEqual(povResShort.allowed, true, '短名生成主体应有权访问长名私密记忆');
+
+    // 3.2 记忆存储为 short name，生成主体为 full name 时
+    const privMemShort = {
+        id: 'mem-test-alias-short',
+        scope: 'character',
+        character: '柳如烟',
+        content: '心声'
+    };
+    const povResFull = canRecipientAccessMemory(privMemShort, '拜金表姐柳如烟', ['拜金表姐柳如烟', '玩家'], opts);
+    assert.strictEqual(povResFull.allowed, true, '长名生成主体应有权访问短名私密记忆');
+
+    // 3.3 共享记忆知情者列表匹配
+    const sharedMem = {
+        id: 'mem-test-alias-shared',
+        scope: 'shared',
+        known_by: ['玩家', '柳如烟'],
+        content: '两人的小秘密'
+    };
+    const sharedPovRes = canRecipientAccessMemory(sharedMem, '拜金表姐柳如烟', ['拜金表姐柳如烟', '玩家'], opts);
+    assert.strictEqual(sharedPovRes.allowed, true, '共享记忆知情者模糊包含应成功放行');
+}, 148);
+
+test('T156: AI 提炼缺省 scope 时收敛为当前角色私知，显式 world 仍被尊重 (P1-4 闭环)', () => {
+    const participants = new Set(['玩家', '角色A']);
+    const norm = normalizeAndValidateMemory(
+        { content: '这是角色A不愿让别人知道的私密心事', type: 'fact' },
+        { source: 'ai_extraction', participants, context: mockContext }
+    );
+    assert.ok(norm.valid, '合法内容应通过准入');
+    assert.strictEqual(norm.memory.scope, 'character', '缺省 scope 必须收敛为角色私知，严禁升格为 world');
+    assert.strictEqual(norm.memory.character, '角色A');
+
+    const explicitWorld = normalizeAndValidateMemory(
+        { content: '众所周知的历史事件', type: 'fact', scope: 'world' },
+        { source: 'ai_extraction', participants, context: mockContext }
+    );
+    assert.ok(explicitWorld.valid);
+    assert.strictEqual(explicitWorld.memory.scope, 'world', '显式声明的 world 不受缺省策略影响');
+}, 156);

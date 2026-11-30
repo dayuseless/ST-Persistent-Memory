@@ -1,0 +1,60 @@
+# 自动化测试结构
+
+原 156 项测试曾全部堆在单个 `test-matrix.mjs`（8478 行 / 547 KB），改一个模块要读整份文件。
+现按**被测源码模块**拆分为 14 个套件，执行序列与拆分前完全一致。
+
+## 目录
+
+```
+test/
+├── harness.mjs              宿主 mock（localStorage / window / 上下文）+ 用例注册表 + 执行器
+├── test-matrix.mjs          入口：按全局序号串起全部套件
+└── suites/
+    ├── 01-state-core.mjs            27 项  状态机 / 持久化 / 事务 / 生命周期      src/state.js
+    ├── 02-migration-io.mjs          10 项  迁移载入 / 导入导出 / 备份兼容        src/migration.js
+    ├── 03-acl-pov.mjs               23 项  权限路由 / 知情范围 / POV 双向校验    src/acl.js
+    ├── 04-injector-budget.mjs       10 项  注入引擎 / 模板 / Token 预算 / 唤醒    src/injector.js + prompt.js
+    ├── 05-semantic-retrieval.mjs     9 项  向量检索 / 融合打分 / 分词            src/semantic.js
+    ├── 06-extraction-pipeline.mjs   24 项  提炼 / 回溯 / 归并 / 落盘              src/extractor.js + backlog.js + consolidator.js + apply.js
+    ├── 07-scene-timemachine.mjs      6 项  现场快照 / 时光机 / 回滚              src/scene.js
+    ├── 08-worldbook.mjs             10 项  世界书关联 / 差量写回 / 升格           src/lorebook.js
+    ├── 09-parser-schema.mjs          8 项  文本清洗 / JSON 容错 / Schema 准入     src/parser.js + schema.js
+    ├── 10-api-network.mjs            8 项  网络请求 / 降级 / 超时 / 鉴权           src/api.js
+    ├── 11-ui-commands.mjs           13 项  界面组件 / 指令 / 悬浮球 / 状态栏     src/ui.js + src/ui/* + commands.js
+    ├── 12-sdk-contract.mjs           4 项  外部 SDK 契约 / 状态所有权            src/sdk.js
+    ├── 13-packaging-integrity.mjs    3 项  打包 / CRC / 版本一致性               scripts/pack-zip.mjs + manifest
+    └── 14-integration-e2e.mjs        1 项  全链路集成总成                       src/index.js
+```
+
+合计 156 项，与拆分前逐项对应（T1–T156，无删改、无合并）。
+
+## 运行
+
+```bash
+npm test                          # 全量 156 项（权威口径）
+node test/test-matrix.mjs --suite acl      # 只跑单个套件
+node test/test-matrix.mjs --list           # 列出全部用例与归属
+```
+
+`--suite` 模式会先执行 `resetHost()`（清空宿主元数据、localStorage 与状态缓存）再跑，
+14 个套件均可独立通过。但**验收仍以全量为准**：用例共用一条累积的会话时间线，
+个别用例（例如依赖前序注入、前序注册的监听器）在全量序列下的覆盖更完整。
+
+## 为什么拆分没有改变结果
+
+- **执行序不变**：每条用例末尾的第三个参数是它在原矩阵中的全局序号，harness 按序号升序执行，
+  与拆分前的 156 项顺序逐条一致。拆分只改变"代码放在哪个文件"，不改变"什么时候跑"。
+- **没有闭包泄漏**：原 `runTests()` 内没有任何局部变量被多个用例共享（仅共享宿主的
+  `mockContext` / `mockLocalStorage`），因此搬到独立模块不会丢引用。
+- **宿主绑定升为 globalThis**：原 `let mockContext` / `let mockLocalStorage` 改为 `globalThis` 属性，
+  用例里既有的 `mockContext = null`、`mockLocalStorage = {}` 写法在 ESM 严格模式下依然成立。
+- **import 按套件裁剪**：每个套件只保留自己用例真正用到的符号，路径从 `../src/` 改为 `../../src/`。
+
+## 新增用例的约定
+
+1. 选中套件文件后 `useSuite('<id>')` 已在文件顶部声明，直接 `test(...)` / `testAsync(...)` 即可。
+2. 必须传第三个参数（全局序号）。新增用例取 `当前最大值 + 1`，追加在末尾，**不要插队**——
+   插队会改变已验证的执行序列。
+3. 如用例读写宿主，请自觉用 `try/finally` 还原 `mockContext.chatId` / `chatMetadata` / 注入设置，
+   否则会污染后续用例（T153 曾因此只在全量下通过）。
+4. 用例依赖的 settings（预算、模板、条数上限）应在用例内显式设定，不要继承前序用例的残留配置。
