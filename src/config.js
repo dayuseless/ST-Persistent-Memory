@@ -1,8 +1,8 @@
 /**
- * 持续记忆插件配置与常量定义 (v0.1.52)
+ * 持续记忆插件配置与常量定义 (v0.1.53)
  */
 
-export const EXTENSION_VERSION = '0.1.52';
+export const EXTENSION_VERSION = '0.1.53';
 export const MODULE_NAME = 'st_persistent_memory';
 export const INJECT_KEY = 'PERSISTENT_MEMORY_INJECT';
 
@@ -165,5 +165,8 @@ export const DEFAULT_STATE = {
     turn_count: 0,
     last_digest_floor: 0,
     last_digest_time: '',
-    last_digest_summary: '尚未执行提炼'
+    last_digest_summary: '尚未执行提炼',
+    // 提炼准入诊断：记录最近一轮被判据的条目与被降级的条目，避免"静默零沉淀"无从排查
+    last_digest_rejections: [],
+    last_digest_downgrades: []
 };

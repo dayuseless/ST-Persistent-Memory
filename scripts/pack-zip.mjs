@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory 跨平台规范化打包脚本 (pack-zip.mjs, v0.1.52)
+ * ST-Persistent-Memory 跨平台规范化打包脚本 (pack-zip.mjs, v0.1.53)
  * 
  * 核心设计目标：
  * 1. 采用原生 Node.js 内置模块 (zlib, fs, path, crypto) 实现纯正 PKWARE ZIP 规范打包器；

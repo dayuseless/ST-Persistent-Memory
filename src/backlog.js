@@ -7,7 +7,7 @@
  * 4. 会话隔离检查，防止中途会话切换导致的数据串线落盘
  * 5. 批次消化后自动触发未激活记忆沉睡巡检及链式长程宏观归并
  *
- * @version 0.1.52
+ * @version 0.1.53
  */
 
 import { MODULE_NAME, MEMORY_TYPES, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_SCOPE } from './config.js';
@@ -19,7 +19,7 @@ import {
     unwrapJsonPayload,
     isQuietDigestPayload
 } from './parser.js';
-import { validateExtractedPayload } from './schema.js';
+import { validateExtractedPayload, formatAdmissionDiagnostics } from './schema.js';
 import { buildBacklogDigestPrompt } from './prompt.js';
 import {
     filterMemoriesForDigest,
@@ -156,6 +156,7 @@ export async function triggerBacklogDigest(options = {}) {
     console.log(`[${MODULE_NAME}] [Backlog] 启动历史全量提炼: 会话 ${startChatId}, 起始消息 ${startMsgIdx}, 消息总数 ${totalMessages}, 共划分为 ${batches.length} 个递进批次`);
 
     let batchesProcessed = 0;
+    const admissionTotals = { rejected: 0, downgraded: 0 };
     const isAborted = () => task.aborted || task.controller.signal.aborted;
 
     try {
@@ -337,9 +338,15 @@ export async function triggerBacklogDigest(options = {}) {
 
                 batchUpdate(() => {
                     batchSummary = applyExtractedData(payload, turnAtBatchEnd);
+                    const rejCount = Array.isArray(payload.rejections) ? payload.rejections.length : 0;
+                    const dgCount = Array.isArray(payload.downgrades) ? payload.downgrades.length : 0;
+                    admissionTotals.rejected += rejCount;
+                    admissionTotals.downgraded += dgCount;
                     latestState.last_digest_floor = turnAtBatchEnd;
                     latestState.last_digest_time = new Date().toLocaleTimeString();
-                    latestState.last_digest_summary = `历史回溯 (${i + 1}/${batches.length}): ${batchSummary}`;
+                    latestState.last_digest_rejections = payload.rejections || [];
+                    latestState.last_digest_downgrades = payload.downgrades || [];
+                    latestState.last_digest_summary = `历史回溯 (${i + 1}/${batches.length}): ${batchSummary}${formatAdmissionDiagnostics(payload)}`;
                     latestState.last_digest_error = null;
                 });
 
@@ -370,7 +377,10 @@ export async function triggerBacklogDigest(options = {}) {
         }
 
         const finalState = getState();
-        finalState.last_digest_summary = `全量历史提炼完成：共消化 ${batchesProcessed}/${batches.length} 批次，当前共 ${finalState.memories.length} 条记忆`;
+        const admissionNote = (admissionTotals.rejected || admissionTotals.downgraded)
+            ? `（累计准入: 降级 ${admissionTotals.downgraded} 条，拦截 ${admissionTotals.rejected} 条）`
+            : '';
+        finalState.last_digest_summary = `全量历史提炼完成：共消化 ${batchesProcessed}/${batches.length} 批次，当前共 ${finalState.memories.length} 条记忆${admissionNote}`;
         saveCurrentState();
 
         // 历史回溯消化完成后：

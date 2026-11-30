@@ -1,5 +1,5 @@
 /**
- * 持续记忆访问控制与统一数据准入判定层 (Unified ACL & Ingestion Gate, v0.1.52)
+ * 持续记忆访问控制与统一数据准入判定层 (Unified ACL & Ingestion Gate, v0.1.53)
  *
  * 核心设计纪律：
  * 1. 权责解耦：AI 负责提出记忆变更建议，ACL 负责验证变更合法性，状态引擎负责执行状态落盘。
@@ -15,6 +15,42 @@ const VALID_TYPES = new Set(Object.values(MEMORY_TYPES));
 const VALID_SCOPES = new Set(Object.values(MEMORY_SCOPE));
 const VALID_LIFECYCLES = new Set(Object.values(MEMORY_LIFECYCLE));
 const VALID_STATUSES = new Set(Object.values(MEMORY_STATUS));
+
+/**
+ * 记忆类型别名归一表。
+ * 提炼模型偶尔会输出中文枚举或同义英文（"事件""关系""promise"），
+ * 旧实现一律按非法类型整条丢弃，表现为"提炼很多轮却零沉淀"。
+ * 此处只做**语义等价**归一；真正未知的类型仍然 Fail-Closed 拒绝。
+ */
+const TYPE_ALIASES = new Map([
+    ['fact', 'fact'], ['事实', 'fact'], ['事件', 'fact'], ['设定', 'fact'], ['event', 'fact'], ['detail', 'fact'],
+    ['statement', 'statement'], ['承诺', 'statement'], ['原话', 'statement'], ['对话', 'statement'], ['promise', 'statement'], ['said', 'statement'],
+    ['inference', 'inference'], ['推测', 'inference'], ['心理', 'inference'], ['心境', 'inference'], ['情感', 'inference'], ['关系', 'inference'], ['relationship', 'inference'], ['emotion', 'inference'], ['feeling', 'inference'],
+    ['todo', 'todo'], ['待办', 'todo'], ['伏笔', 'todo'], ['未决', 'todo'], ['hint', 'todo'], ['thread', 'todo']
+]);
+
+/**
+ * 允许"剧情实体降级"的来源：AI 提炼 / 历史回溯 / 归并。
+ * 人工录入与备份导入必须维持严格 Fail-Closed（用户显式指定的归属不容静默改写，
+ * 导入数据可能来自其它会话，放开就会串权限）。
+ */
+const STORY_DOWNGRADE_SOURCES = new Set(['ai_extraction', 'backlog', 'backlog_digest', 'consolidation', 'consolidator']);
+
+function resolveOptionsContext(options) {
+    if (options && options.context !== undefined) return options.context;
+    return typeof window !== 'undefined' ? window.SillyTavern?.getContext?.() : null;
+}
+
+/**
+ * 是否允许把"模型自行署名、但不在权威参与者名单内"的剧情实体记忆降级处理。
+ * 群聊维持原样（Fail-Closed）：角色众多时正是越权风险最高的场景。
+ */
+function canDowngradeStoryEntity(options) {
+    if (!options || !STORY_DOWNGRADE_SOURCES.has(options.source)) return false;
+    const c = resolveOptionsContext(options);
+    if (c && c.groupId) return false;
+    return true;
+}
 
 /**
  * P1-01: 计算当前会话的权威可信参与者名单 (Authoritative Participants Whitelist)
@@ -279,6 +315,21 @@ export function validateMemoryAcl(candidate, participants = null, options = {}) 
         } else {
             // 1. 角色私密记忆：归属角色必须属于实际参战者
             if (scope === MEMORY_SCOPE.CHARACTER && !effectiveParticipants.has(resolvedChar)) {
+                // 单聊剧情里的现场 NPC（如"日向花火"）不属于授权凭证，但记忆本身是真实剧情事实。
+                // 旧实现整条丢弃 → 单聊 RP 几乎零沉淀。此处对 AI 提炼来源降级为 world 公共剧情事实；
+                // 群聊与人工录入 / 备份导入维持 Fail-Closed。
+                if (canDowngradeStoryEntity(options)) {
+                    return {
+                        allowed: true,
+                        code: 'DOWNGRADED_STORY_ENTITY',
+                        downgradedFrom: MEMORY_SCOPE.CHARACTER,
+                        downgradedOwner: resolvedChar,
+                        reason: `归属角色 "${resolvedChar}" 不在授权参与者名单内，已降级为 world 公共剧情事实`,
+                        normalizedScope: MEMORY_SCOPE.WORLD,
+                        normalizedCharacter: '',
+                        normalizedKnownBy: []
+                    };
+                }
                 return {
                     allowed: false,
                     reason: `私密记忆归属角色 "${resolvedChar}" 超出当前会话实际参与者名单`,
@@ -289,6 +340,32 @@ export function validateMemoryAcl(candidate, participants = null, options = {}) 
             if (scope === MEMORY_SCOPE.SHARED) {
                 const unauthorized = resolvedKnownBy.filter(k => !effectiveParticipants.has(k));
                 if (unauthorized.length > 0) {
+                    if (canDowngradeStoryEntity(options)) {
+                        const survivors = resolvedKnownBy.filter(k => effectiveParticipants.has(k));
+                        if (survivors.length === 0) {
+                            // 知情者全是现场 NPC：无从约束知情范围，降级为公共剧情事实
+                            return {
+                                allowed: true,
+                                code: 'DOWNGRADED_STORY_ENTITY',
+                                downgradedFrom: MEMORY_SCOPE.SHARED,
+                                downgradedOwner: unauthorized.join(', '),
+                                reason: `知情者 "${unauthorized.join(', ')}" 均不在授权参与者名单内，已降级为 world 公共剧情事实`,
+                                normalizedScope: MEMORY_SCOPE.WORLD,
+                                normalizedCharacter: '',
+                                normalizedKnownBy: []
+                            };
+                        }
+                        // 部分知情者合法：只保留合法知情者，范围只会收窄不会扩大
+                        return {
+                            allowed: true,
+                            code: 'NARROWED_KNOWN_BY',
+                            droppedKnownBy: unauthorized,
+                            reason: `已剔除越权知情者 "${unauthorized.join(', ')}"，保留 ${survivors.join(', ')}`,
+                            normalizedScope: MEMORY_SCOPE.SHARED,
+                            normalizedCharacter: '',
+                            normalizedKnownBy: survivors
+                        };
+                    }
                     return {
                         allowed: false,
                         reason: `共享机密知情者 "${unauthorized.join(', ')}" 超出当前会话实际参与者名单`,
@@ -348,11 +425,13 @@ export function normalizeAndValidateMemory(raw, options = {}) {
         return { valid: false, memory: null, reason: '记忆正文修剪后为空' };
     }
 
-    // 2. 类型白名单校验 (Fail-Closed: 未知类型直接拒绝，严禁静默降级为 fact)
-    if (raw.type && !VALID_TYPES.has(raw.type)) {
-        return { valid: false, memory: null, reason: `记忆类型 "${raw.type}" 非法，拒绝入库` };
+    // 2. 类型白名单校验 (Fail-Closed: 未知类型直接拒绝；已知同义变体归一后放行)
+    const rawType = typeof raw.type === 'string' ? raw.type.trim() : '';
+    const canonicalType = rawType ? (TYPE_ALIASES.get(rawType) || TYPE_ALIASES.get(rawType.toLowerCase()) || rawType) : '';
+    if (canonicalType && !VALID_TYPES.has(canonicalType)) {
+        return { valid: false, memory: null, reason: `记忆类型 "${raw.type}" 非法，拒绝入库`, code: 'INVALID_TYPE' };
     }
-    const type = VALID_TYPES.has(raw.type) ? raw.type : MEMORY_TYPES.FACT;
+    const type = VALID_TYPES.has(canonicalType) ? canonicalType : MEMORY_TYPES.FACT;
 
     // 3. 知情范围初步解析
     let rawScope = raw.scope;
@@ -492,7 +571,10 @@ export function normalizeAndValidateMemory(raw, options = {}) {
 
     return {
         valid: true,
-        memory: normalized
+        memory: normalized,
+        aclCode: aclResult.code,
+        aclNote: aclResult.code && aclResult.code !== 'OK' ? aclResult.reason : null,
+        downgradedFrom: aclResult.downgradedFrom || null
     };
 }
 

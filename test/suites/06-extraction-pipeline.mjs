@@ -17,6 +17,7 @@ import { MEMORY_LIFECYCLE, MEMORY_SCOPE, MEMORY_STATUS } from '../../src/config.
 import { buildConsolidationCandidateGroups as consolidatorBuildGroups, triggerMemoryConsolidation as consolidatorTrigger, validateConsolidatedPayload as consolidatorValidatePayload, isMemoryConsolidationRunning } from '../../src/consolidator.js';
 import { abortBacklogDigest, applyExtractedData, buildConsolidationCandidateGroups, extractAndApplySyncTag, filterMemoriesForDigest, findMessageIndexByTurn, isBacklogDigestRunning, isQuietDigestPayload, sanitizeTriggerKeys, triggerAsyncDigest, triggerBacklogDigest, triggerMemoryConsolidation, validateConsolidatedPayload } from '../../src/extractor.js';
 import { addMemory, batchUpdate, clearStateCache, getState, loadCurrentState, saveCurrentState, setMemoryLifecycle, updateMemory, updateScene, updateSettings } from '../../src/state.js';
+import { validateExtractedPayload } from '../../src/schema.js';
 
 useSuite('pipeline');
 
@@ -1088,3 +1089,53 @@ test('T142: 成功应用伴随标签后 last_sync_error 在同一事务中原子
         loadCurrentState();
     }
 }, 142);
+
+test('T160: 端到端零沉淀回归 (现场 NPC 归属的提炼条目必须真正落进记忆库)', () => {
+    updateSettings({ mode: 'async', maxTotalMemoryTokens: 450 });
+    const state = getState();
+    state.memories = [];
+    state.scene = {
+        location: '天天忍具店后院客房',
+        time: '深夜',
+        action: '对话',
+        tension: '凝重',
+        unresolved: '',
+        in_scene_characters: ['李子旋', '日向花火']
+    };
+
+    const savedName1 = mockContext.name1;
+    const savedName2 = mockContext.name2;
+    const savedGroup = mockContext.groupId;
+    mockContext.name1 = '李子旋';
+    mockContext.name2 = '龙族';
+    mockContext.characterId = 0;
+    mockContext.this_chid = 0;
+    mockContext.groupId = null;
+    mockContext.characters = [{ name: '龙族' }];
+
+    try {
+        // 真实模型输出的典型形态：条目归属现场 NPC，且未声明 scope
+        const payload = validateExtractedPayload({
+            new_memories: [
+                { content: '日向花火把忍具箱托付给了李子旋', type: '事件', character: '日向花火' },
+                { content: '后院客房的窗栓被人为撬松', type: 'fact', scope: 'world' }
+            ]
+        }, [], new Set(['李子旋', '龙族']));
+
+        assert.ok(payload, 'payload 应通过 schema 校验');
+        assert.strictEqual(payload.new_memories.length, 2, '两条剧情事实都不应被丢弃');
+
+        const summary = applyExtractedData(payload, 22);
+        assert.ok(summary.includes('沉淀 2 条记忆'), '必须真正沉淀 2 条，实际: ' + summary);
+
+        const stored = state.memories.filter(m => m.content.includes('日向花火') || m.content.includes('窗栓'));
+        assert.strictEqual(stored.length, 2, '两条均须落库');
+        const npcMem = stored.find(m => m.content.includes('日向花火'));
+        assert.strictEqual(npcMem.scope, 'world', 'NPC 归属降级为公共剧情事实');
+        assert.ok(!npcMem.character, 'NPC 不获得归属权');
+    } finally {
+        mockContext.name1 = savedName1;
+        mockContext.name2 = savedName2;
+        mockContext.groupId = savedGroup;
+    }
+}, 160);

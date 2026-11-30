@@ -187,8 +187,20 @@ test('T17: 模型提炼输出中包含非参与者的 known_by / character 时�
     };
     const validated = validateExtractedPayload(payload, [], allowed);
     assert(validated, '校验器应返回合法部分');
-    assert.strictEqual(validated.new_memories.length, 1, '非法成员条目必须被剔除');
-    assert.strictEqual(validated.new_memories[0].content, '合法共享记忆');
+    // v0.1.53 契约变更：授权凭证不可伪造，但"剧情事实"不再整条丢弃
+    assert.strictEqual(validated.new_memories.length, 3, '三条剧情事实均应保留 (越权部分被收窄/降级，而非连坐整条丢弃)');
+    // 1) 共享记忆：剔除非参与者知情者，范围只收窄不扩大
+    assert.strictEqual(validated.new_memories[0].scope, 'shared');
+    assert.deepStrictEqual(validated.new_memories[0].known_by, ['角色A'], '局外人C 绝不可获得知情权');
+    // 2) 私密记忆归属局外人：降级为 world 公共剧情事实，归属角色被清空
+    assert.strictEqual(validated.new_memories[1].scope, 'world');
+    assert.ok(!validated.new_memories[1].character, '局外人C 绝不可获得归属权');
+    // 3) 完全合法的条目原样保留
+    assert.strictEqual(validated.new_memories[2].content, '合法共享记忆');
+    assert.strictEqual(validated.new_memories[2].scope, 'shared');
+    // 诊断留痕：降级必须可见，杜绝静默
+    assert.strictEqual(validated.downgrades.length, 2, '两条降级均须留痕');
+    assert.strictEqual(validated.rejections.length, 0, '本用例不应出现整条拒绝');
 }, 17);
 
 test('T30: 角色私密与共享记忆即便具备 100% 语义相似度，未授权角色也绝对无法获悉', () => {
@@ -381,19 +393,22 @@ test('T60: 权威参与者白名单严格隔离 (单聊/群聊模式坚决排除
     assert.strictEqual(singleParts.has('角色B'), false, '单聊模式下，未参聊的角色B严禁进入白名单');
     assert.strictEqual(singleParts.has('角色C'), false, '单聊模式下，未参聊的角色C严禁进入白名单');
 
-    // 测试 Schema 拒绝：模型尝试在单聊中为局外角色B建立 private 记忆
+    // 测试 Schema 行为：单聊中模型为局外角色B建立 private 记忆 → 降级为 world，B 拿不到归属权
     const payloadB = {
         new_memories: [{ content: '角色B在暗中监视', type: 'fact', scope: 'character', character: '角色B' }]
     };
     const resB = validateExtractedPayload(payloadB, [], singleParts);
-    assert.strictEqual(resB.new_memories.length, 0, '模型为局外角色B生成的私密记忆必须被 ACL 拦截丢弃');
+    assert.strictEqual(resB.new_memories.length, 1, '单聊下剧情事实降级保留，不再连坐丢弃');
+    assert.strictEqual(resB.new_memories[0].scope, 'world', '降级后为公共剧情事实');
+    assert.ok(!resB.new_memories[0].character, '局外角色B绝不可进入白名单或获得归属权');
 
-    // 测试 Schema 拒绝：模型尝试在单聊中将记忆分享给局外角色C (known_by)
+    // 测试 Schema 行为：模型中把记忆分享给局外角色C (known_by) → 剔除 C，仅保留合法知情者
     const payloadShared = {
         new_memories: [{ content: '秘密据点位置', type: 'fact', scope: 'shared', known_by: ['角色A', '角色C'] }]
     };
     const resShared = validateExtractedPayload(payloadShared, [], singleParts);
-    assert.strictEqual(resShared.new_memories.length, 0, '共享记忆知情者中包含局外角色C时必须被 ACL 拦截丢弃');
+    assert.strictEqual(resShared.new_memories.length, 1);
+    assert.deepStrictEqual(resShared.new_memories[0].known_by, ['角色A'], '局外角色C绝不可获得知情权');
 
     // 场景 B: 群聊模式 (Group Chat)
     // 当前群聊包含角色A、角色B，但角色C依然不在群内
@@ -415,6 +430,15 @@ test('T60: 权威参与者白名单严格隔离 (单聊/群聊模式坚决排除
     assert.strictEqual(groupParts.has('角色A'), true, '群成员角色A应在白名单内');
     assert.strictEqual(groupParts.has('角色B'), true, '群成员角色B应在白名单内');
     assert.strictEqual(groupParts.has('角色C'), false, '非群成员角色C绝不可进入群白名单');
+
+    // 群聊维持 Fail-Closed：同样的越权署名一律整条拒绝，不做降级
+    const groupAcl = validateMemoryAcl(
+        { scope: 'character', character: '角色C' },
+        groupParts,
+        { source: 'ai_extraction', context: groupCtx }
+    );
+    assert.strictEqual(groupAcl.allowed, false, '群聊中越权归属必须整条拒绝');
+    assert.strictEqual(groupAcl.code, 'UNAUTHORIZED_CHAR');
 }, 60);
 
 test('T61: 现场叙事角色与授权凭证彻底解耦 (模型生成的现场角色绝不可获得知情权与归属权)', () => {
@@ -458,7 +482,26 @@ test('T61: 现场叙事角色与授权凭证彻底解耦 (模型生成的现场�
     };
 
     const res = validateExtractedPayload(payloadNpc, [], parts);
-    assert.strictEqual(res.new_memories.length, 0, '模型借由现场名单试图扩大知情权限必须全部被 Fail-Closed 拦截');
+    assert.strictEqual(res.new_memories.length, 2, '剧情事实应保留（现场名单不作为授权凭证）');
+    // 第 1 条：知情者中"角色A"合法、"神秘黑衣刺客"越权 → 只剔除 NPC，范围收窄
+    assert.strictEqual(res.new_memories[0].scope, 'shared');
+    assert.deepStrictEqual(res.new_memories[0].known_by, ['角色A'], 'NPC 绝不可获得知情权');
+    // 第 2 条：归属 NPC → 降级为 world
+    assert.strictEqual(res.new_memories[1].scope, 'world', 'NPC 绝不可获得归属权');
+    assert.ok(!res.new_memories[1].character);
+    // 群聊仍维持 Fail-Closed（整条拒绝）
+    const groupCtxNpc = {
+        name1: '玩家',
+        groupId: 'group_npc_01',
+        groups: [{ id: 'group_npc_01', name: '探索小队', members: ['charA.png'] }],
+        characters: [{ name: '角色A', avatar: 'charA.png' }]
+    };
+    const groupAclNpc = validateMemoryAcl(
+        { scope: 'character', character: '酒馆老板NPC' },
+        new Set(['玩家', '角色A']),
+        { source: 'ai_extraction', context: groupCtxNpc }
+    );
+    assert.strictEqual(groupAclNpc.allowed, false, '群聊场景中现场 NPC 归属必须整条拒绝');
 }, 61);
 
 test('T72: 统一 ACL 判定层核心功能单元测试 (validateMemoryAcl Fail-Closed 与权限准入)', () => {
@@ -543,7 +586,7 @@ test('T73: 统一数据准入规范化流水线测试 (normalizeAndValidateMemor
     assert.strictEqual(resAclFail.aclRejected, true);
 }, 73);
 
-test('T74: 数据来源与可信度解耦测试 (提炼、导入、录入三端遵循完全同一 ACL 判定边界)', () => {
+test('T74: 数据来源分级准入测试 (AI 提炼降级保留，导入/录入严格 Fail-Closed)', () => {
     const state = getState();
     state.memories = [];
     // 当前单聊环境：仅 玩家 与 角色A 具有权限
@@ -555,26 +598,28 @@ test('T74: 数据来源与可信度解耦测试 (提炼、导入、录入三端�
         character: '角色B'
     };
 
-    // 入口 1: AI 提炼入口 (validateExtractedPayload)
-    const digestPayload = {
-        new_memories: [maliciousItem]
-    };
+    // 入口 1: AI 提炼入口 → 降级为 world 剧情事实（授权凭证不被伪造，但事实不被丢弃）
+    const digestPayload = { new_memories: [maliciousItem] };
     const digestResult = validateExtractedPayload(digestPayload, state.memories);
-    assert.strictEqual(digestResult.new_memories.length, 0, 'AI 提炼入口必须拦截未参战角色的私密记忆');
+    assert.strictEqual(digestResult.new_memories.length, 1, 'AI 提炼入口应降级保留剧情事实');
+    assert.strictEqual(digestResult.new_memories[0].scope, 'world');
+    assert.ok(!digestResult.new_memories[0].character, '未参战角色B绝不可获得归属权');
+    assert.strictEqual(digestResult.downgrades.length, 1, '降级必须留痕');
 
-    // 入口 2: 备份导入入口 (importMemoryData - merge 模式)
+    // 入口 2: 备份导入入口 (importMemoryData - merge 模式) —— 跨会话数据，必须严格 Fail-Closed
     const importResult = importMemoryData({
         version: '0.1.28',
         memories: [maliciousItem]
     }, 'merge');
     assert.strictEqual(importResult.imported, 0, '备份导入入口必须拒绝未参战角色的私密记忆');
     assert.strictEqual(importResult.aclRejected, 1, '备份导入入口记录 1 条 ACL 拦截');
-    assert.strictEqual(state.memories.length, 0);
 
-    // 入口 3: 手工/状态写入入口 (addMemory)
+    // 入口 3: 手工/状态写入入口 (addMemory) —— 用户显式指定归属，必须严格 Fail-Closed
     const addResult = addMemory(maliciousItem);
     assert.strictEqual(addResult, null, 'addMemory 必须拦截未参战角色的私密记忆');
-    assert.strictEqual(state.memories.length, 0, '三端入口均不可突破一致性 ACL 门禁');
+
+    // 关键：导入与录入即使被拒，也不得凭空塞进记忆库
+    assert.strictEqual(state.memories.length, 0, '导入与录入均未写入记忆库');
 }, 74);
 
 test('T75: checkAclEscalation 越权提权防线与继承性测试', () => {
@@ -944,3 +989,92 @@ test('T156: AI 提炼缺省 scope 时收敛为当前角色私知，显式 world 
     assert.ok(explicitWorld.valid);
     assert.strictEqual(explicitWorld.memory.scope, 'world', '显式声明的 world 不受缺省策略影响');
 }, 156);
+
+test('T157: 记忆类型同义别名归一 (事件/关系/承诺不再整条丢弃，未知类型仍 Fail-Closed)', () => {
+    const participants = new Set(['玩家', '角色A']);
+    const opts = { source: 'ai_extraction', participants, context: mockContext };
+
+    const ev = normalizeAndValidateMemory({ content: '两人在雨夜相遇', type: '事件' }, opts);
+    assert.ok(ev.valid, '中文别名"事件"应归一为 fact');
+    assert.strictEqual(ev.memory.type, 'fact');
+
+    const rel = normalizeAndValidateMemory({ content: '角色A暗中提防同伴', type: '关系' }, opts);
+    assert.ok(rel.valid, '中文别名"关系"应归一为 inference');
+    assert.strictEqual(rel.memory.type, 'inference');
+
+    const pr = normalizeAndValidateMemory({ content: '角色A答应帮忙', type: 'promise' }, opts);
+    assert.strictEqual(pr.memory.type, 'statement');
+
+    const bad = normalizeAndValidateMemory({ content: '无法归一的类型样例', type: 'dialogue_summary' }, opts);
+    assert.strictEqual(bad.valid, false, '未知类型仍然拒绝');
+    assert.strictEqual(bad.code, 'INVALID_TYPE');
+}, 157);
+
+test('T158: 单聊剧情实体降级保留、群聊与人工来源严格 Fail-Closed (零沉淀根因回归)', () => {
+    const single = { name1: '李子旋', name2: '龙族', characterId: 0, groupId: null, characters: [{ name: '龙族' }] };
+    const group = {
+        name1: '李子旋',
+        name2: '龙族',
+        groupId: 'g1',
+        groups: [{ id: 'g1', members: ['char_lz.png'] }],
+        characters: [{ name: '龙族', avatar: 'char_lz.png' }]
+    };
+    const parts = new Set(['李子旋', '龙族']);
+
+    const npcPrivate = validateMemoryAcl(
+        { scope: 'character', character: '日向花火' },
+        parts,
+        { source: 'ai_extraction', context: single }
+    );
+    assert.strictEqual(npcPrivate.allowed, true, '单聊里现场 NPC 的剧情事实不应整条丢弃');
+    assert.strictEqual(npcPrivate.code, 'DOWNGRADED_STORY_ENTITY');
+    assert.strictEqual(npcPrivate.normalizedScope, 'world');
+    assert.ok(!npcPrivate.normalizedCharacter, 'NPC 不获得归属权');
+
+    const npcShared = validateMemoryAcl(
+        { scope: 'shared', known_by: ['日向花火', '花火'] },
+        parts,
+        { source: 'ai_extraction', context: single }
+    );
+    assert.strictEqual(npcShared.allowed, true);
+    assert.strictEqual(npcShared.normalizedScope, 'world');
+    assert.deepStrictEqual(npcShared.normalizedKnownBy, [], 'NPC 不获得知情权');
+
+    const manual = validateMemoryAcl(
+        { scope: 'character', character: '日向花火' },
+        parts,
+        { source: 'manual_user', context: single }
+    );
+    assert.strictEqual(manual.allowed, false, '人工录入不享受降级');
+    assert.strictEqual(manual.code, 'UNAUTHORIZED_CHAR');
+
+    const grp = validateMemoryAcl(
+        { scope: 'character', character: '日向花火' },
+        parts,
+        { source: 'ai_extraction', context: group }
+    );
+    assert.strictEqual(grp.allowed, false, '群聊维持 Fail-Closed');
+    assert.strictEqual(grp.code, 'UNAUTHORIZED_CHAR');
+}, 158);
+
+test('T159: 准入诊断留痕 (被拒与降级条目写入 rejections/downgrades)', () => {
+    const savedGroup = mockContext.groupId;
+    mockContext.groupId = null;
+    try {
+        const payload = {
+            new_memories: [
+                { content: '日向花火的私密心事', type: 'fact', scope: 'character', character: '日向花火' },
+                { content: '类型无法识别的条目', type: 'dialogue_summary' },
+                { content: '正常公共事实', type: 'fact', scope: 'world' }
+            ]
+        };
+        const res = validateExtractedPayload(payload, [], new Set(['李子旋', '龙族']));
+        assert.strictEqual(res.new_memories.length, 2, '降级条目与合法条目均应入库');
+        assert.strictEqual(res.rejections.length, 1, '类型非法条目须留痕');
+        assert.ok(res.rejections[0].reason.includes('非法'), '拒绝原因须可读');
+        assert.strictEqual(res.downgrades.length, 1, '降级条目须留痕');
+        assert.ok(res.downgrades[0].snippet.includes('日向花火'), '留痕须带内容片段便于定位');
+    } finally {
+        mockContext.groupId = savedGroup;
+    }
+}, 159);

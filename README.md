@@ -1,6 +1,6 @@
 # SillyTavern 持续记忆插件 (ST-Persistent-Memory)
 
-[![Version](https://img.shields.io/badge/version-v0.1.52-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
+[![Version](https://img.shields.io/badge/version-v0.1.53-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.12.0+-purple.svg)](https://github.com/SillyTavern/SillyTavern)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -119,7 +119,7 @@
 
 ### 方式二：手动离线包安装
 
-1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.52.zip`。
+1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.53.zip`。
 2. 解压到 SillyTavern 的扩展目录中：
    ```text
    SillyTavern/public/scripts/extensions/third-party/ST-Persistent-Memory/
@@ -256,7 +256,17 @@ node test/test-matrix.mjs
 
 ## 📝 版本历史
 
-### v0.1.52 (内容修订号与注入书签解耦、外部向量降级、缺省 scope 收敛、注入信封转义；156 项测试按模块拆分)
+### v0.1.53 (零沉淀根因修复：单聊剧情实体降级、类型别名归一、准入诊断留痕；160 项测试)
+
+- **修复"提炼七轮零沉淀"**：ACL 的 `character`/`shared` 归属校验原先只认权威参与者名单（单聊即 `name1`/`name2`），模型为现场 NPC（如"日向花火"）署名的条目会被整条静默丢弃。现在 AI 提炼/回溯/归并来源在**单聊**下改为：
+  - 归属角色不在名单 → 降级为 `world` 公共剧情事实（归属角色清空，NPC 拿不到归属权）；
+  - `known_by` 部分越权 → 只剔除越权知情者，范围收窄不扩大；全部越权 → 同样降级为 `world`。
+  群聊、人工录入、备份导入仍维持严格 Fail-Closed（授权凭证绝不可伪造）。
+- **类型别名归一**：`事件/设定`→`fact`、`承诺/原话`→`statement`、`推测/关系/情感`→`inference`、`待办/伏笔`→`todo`、`event/promise/relationship` 等同义英文同样归一；真正未知的类型仍然拒绝。
+- **准入诊断留痕**：schema 现返回 `rejections` / `downgrades`（原因 + 内容片段），提炼与历史回溯写入 `state.last_digest_rejections` / `last_digest_downgrades`，摘要末尾追加"准入: 降级 N 条，拦截 M 条"，重载后仍保留。以后零沉淀可直接看到原因，不再靠猜。
+- **测试**：新增 T157（类型别名归一）、T158（单聊降级 / 群聊 Fail-Closed / 人工来源严格）、T159（诊断留痕）、T160（端到端零沉淀回归：NPC 归属条目必须真正落库）；T17/T60/T61/T74 按新契约改写，仍断言"NPC 不获得知情权与归属权"。
+
+### v0.1.52 (版本号归一、发布包构建可移植；156 项测试按模块拆分)
 
 - **P1-2**：新增 `content_revision`，与 `state_revision` 彻底分离——注入书签刷新不再顶掉在途提炼，只有记忆/场景内容真实增删改才推进并发一致性校验版本。
 - **P1-3**：外部 Embedding 维度与本地查询向量不一致时，自动回退本地哈希向量，语义分不再被直接归零。

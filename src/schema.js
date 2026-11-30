@@ -1,5 +1,5 @@
 /**
- * 持续记忆数据模式校验与防线准入网关 (Schema Validation & Defense Gate, v0.1.52)
+ * 持续记忆数据模式校验与防线准入网关 (Schema Validation & Defense Gate, v0.1.53)
  * 职责：
  * 1. 结构完整性校验与拒绝型门禁拦截 (validateExtractedPayload)
  * 2. 宏观长程归并产物 Schema 与 ACL 边界守卫 (validateConsolidatedPayload)
@@ -67,7 +67,21 @@ export function validateExtractedPayload(raw, currentMemories = [], allowedParti
     const validated = {
         scene: null,
         new_memories: [],
-        lifecycle_updates: []
+        lifecycle_updates: [],
+        // 准入诊断：被拒与降级的条目留痕，供 UI/状态自查，杜绝"静默零沉淀"
+        rejections: [],
+        downgrades: []
+    };
+
+    const recordRejection = (item, reason, code) => {
+        if (validated.rejections.length >= 20) return;
+        const snippet = typeof item?.content === 'string' ? item.content.trim().slice(0, 30) : '';
+        validated.rejections.push({ reason: String(reason || '').slice(0, 120), code: code || null, snippet });
+    };
+    const recordDowngrade = (item, note, from) => {
+        if (validated.downgrades.length >= 20) return;
+        const snippet = typeof item?.content === 'string' ? item.content.trim().slice(0, 30) : '';
+        validated.downgrades.push({ reason: String(note || '').slice(0, 120), from: from || null, snippet });
     };
 
     // 1. 校验 scene 结构 (支持显式清空语义: 允许空字符串和空数组)
@@ -134,7 +148,13 @@ export function validateExtractedPayload(raw, currentMemories = [], allowedParti
                 } else {
                     console.warn(`[${MODULE_NAME}] [Schema 拦截] ${norm.reason}`);
                 }
+                recordRejection(item, norm.reason, norm.code);
                 continue;
+            }
+
+            if (norm.downgradedFrom || (norm.aclCode && norm.aclCode !== 'OK')) {
+                recordDowngrade(item, norm.aclNote, norm.downgradedFrom);
+                console.warn(`[${MODULE_NAME}] [ACL 降级] ${norm.aclNote}`);
             }
 
             validated.new_memories.push(norm.memory);
@@ -180,6 +200,20 @@ export function validateExtractedPayload(raw, currentMemories = [], allowedParti
     }
 
     return validated;
+}
+
+/**
+ * 把准入诊断（被拒/降级）拼成摘要后缀，让"为什么没沉淀"在 UI 上直接可见。
+ */
+export function formatAdmissionDiagnostics(payload) {
+    if (!payload) return '';
+    const rej = Array.isArray(payload.rejections) ? payload.rejections.length : 0;
+    const dg = Array.isArray(payload.downgrades) ? payload.downgrades.length : 0;
+    if (!rej && !dg) return '';
+    const parts = [];
+    if (dg) parts.push(`降级 ${dg} 条`);
+    if (rej) parts.push(`拦截 ${rej} 条`);
+    return `（准入: ${parts.join('，')}）`;
 }
 
 /**

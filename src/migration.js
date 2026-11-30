@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 数据迁移与导入导出服务 (Data Migration & Portability Service, v0.1.52)
+ * ST-Persistent-Memory - 数据迁移与导入导出服务 (Data Migration & Portability Service, v0.1.53)
  * 职责：
  * 1. 跨版本 Schema 迁移与平滑升级 (migrateLegacyState, migrateMemoryItems)
  * 2. 外部记忆/场景数据包导出与脱敏规范化 (exportMemoryData)
@@ -158,7 +158,14 @@ export function migrateLegacyState(stored, defaultState, context = null) {
                 truncated: Boolean(stored.last_sync_error.truncated)
             }
             : null,
-        last_digest_error: typeof stored.last_digest_error === 'string' ? stored.last_digest_error : null
+        last_digest_error: typeof stored.last_digest_error === 'string' ? stored.last_digest_error : null,
+        // 准入诊断同属可观测性数据：重载后保留，避免"零沉淀原因"查不到
+        last_digest_rejections: Array.isArray(stored.last_digest_rejections)
+            ? stored.last_digest_rejections.filter(r => r && typeof r === 'object').slice(0, 20)
+            : [],
+        last_digest_downgrades: Array.isArray(stored.last_digest_downgrades)
+            ? stored.last_digest_downgrades.filter(r => r && typeof r === 'object').slice(0, 20)
+            : []
     };
 }
 
