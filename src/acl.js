@@ -658,6 +658,19 @@ export function normalizeAndValidateMemory(raw, options = {}) {
         normalized.witness = witness;
     }
 
+    // 归档墓碑标记与原文摘要必须原样透传，否则备份往返一次就退化成普通条目：
+    // - 丢了 is_tombstone，下次 purge 会把 "[已归档结项: …]" 再包一层，标题层层嵌套；
+    // - 丢了 content_digest，复活门禁失去比对依据，已归档的旧事实可被静默重写回来。
+    if (raw.is_tombstone === true) {
+        normalized.is_tombstone = true;
+    }
+    if (typeof raw.content_digest === 'string' && raw.content_digest.trim()) {
+        normalized.content_digest = raw.content_digest.trim().slice(0, 80);
+    }
+    if (typeof raw.purged_at === 'string' && raw.purged_at.trim()) {
+        normalized.purged_at = raw.purged_at.trim();
+    }
+
     return {
         valid: true,
         memory: normalized,

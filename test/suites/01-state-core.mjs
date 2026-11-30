@@ -1428,3 +1428,156 @@ test('T170: 未声明取代却与已退役条目高度相似 → 复活拦截，
     clearStateCache();
     loadCurrentState();
 }, 170);
+
+test('T174: 归档墓碑仍能触发复活门禁（content 被改写后不比原文更宽松）', () => {
+    mockContext.chatId = 'chat_t174_tombstone';
+    mockContext.chatMetadata = {};
+    clearStateCache();
+    const state = getState();
+    state.memories = [];
+
+    const oldMem = addMemory({ content: '仓库后门的钥匙一直由李四保管从未外借', type: 'fact', scope: 'world' });
+    // 让条目参与血缘（有 superseded_by），purge 才会留墓碑而不是物理删除
+    setMemoryLifecycle(oldMem.id, MEMORY_LIFECYCLE.SUPERSEDED);
+    updateMemory(oldMem.id, { superseded_by: 'mem_later_successor' });
+
+    const purge = purgeArchivedMemories();
+    assert.ok(purge.tombstoned >= 1, '带血缘的退役条目应留下墓碑');
+
+    const tomb = getState().memories.find(m => m.id === oldMem.id);
+    assert.ok(tomb && tomb.is_tombstone, '条目应已变成墓碑');
+    assert.ok(typeof tomb.content_digest === 'string' && tomb.content_digest.includes('李四'),
+        '墓碑必须保留原文摘要，否则复活门禁失去比对依据: ' + (tomb.content_digest || '(缺失)'));
+
+    // 与原文相似度 0.82 的候选，在墓碑状态下仍应被拦住
+    const blocked = validateExtractedPayload({
+        new_memories: [{ type: 'fact', content: '仓库后门的钥匙一直由王五保管从未外借', scope: 'world' }]
+    }, getState().memories);
+    assert.ok(blocked);
+    assert.strictEqual(blocked.new_memories.length, 0, '墓碑存在时，疑似复活候选仍必须被拦下');
+    assert.ok((blocked.rejections || []).some(r => r.code === 'RESURRECT_BLOCKED'),
+        '应记录 RESURRECT_BLOCKED（证明门禁没有因墓碑改写而失效）');
+
+    state.memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 174);
+
+test('T175: 已建立过 superseded_by 的条目不会被后来者改写指针（防血缘链断裂）', () => {
+    mockContext.chatId = 'chat_t175_no_overwrite';
+    mockContext.chatMetadata = {};
+    clearStateCache();
+    const state = getState();
+    state.memories = [];
+
+    const first = addMemory({ content: '城南的旧桥还能通马车', type: 'fact', scope: 'world' });
+    // 第一条后继：正常取代
+    const secondPayload = validateExtractedPayload({
+        new_memories: [{ type: 'fact', content: '城南的旧桥塌了一半，马车已无法通行', scope: 'world', supersedes: [first.id] }]
+    }, getState().memories);
+    applyExtractedData(secondPayload, 10);
+    const second = getState().memories.find(m => m.supersedes && m.supersedes.includes(first.id));
+    assert.ok(second, '第一条后继应建立 supersedes');
+    assert.strictEqual(getState().memories.find(m => m.id === first.id).superseded_by, second.id,
+        '前驱应指向第一条后继');
+
+    // 第二条后继：又声称取代同一条前驱 —— 指针不得被改写
+    const thirdPayload = validateExtractedPayload({
+        new_memories: [{ type: 'fact', content: '城南的旧桥彻底垮了，桥墩被洪水冲走', scope: 'world', supersedes: [first.id] }]
+    }, getState().memories);
+    applyExtractedData(thirdPayload, 20);
+
+    const firstAfter = getState().memories.find(m => m.id === first.id);
+    assert.strictEqual(firstAfter.superseded_by, second.id,
+        '前驱的 superseded_by 绝不能被后一个取代者覆盖，否则第一条后继会从链上脱落');
+
+    const third = getState().memories.find(m => m.id !== first.id && m.id !== second.id);
+    assert.ok(third);
+    assert.ok(!Array.isArray(third.supersedes) || !third.supersedes.includes(first.id),
+        '未被真正联通的取代声明不得写进新条目的 supersedes（双向必须一致）');
+
+    state.memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 175);
+
+test('T179: 跨语义族复活门禁——statement↔fact 视为同一事实拦截，inference 仍放行', () => {
+    mockContext.chatId = 'chat_t179_type_family';
+    mockContext.chatMetadata = {};
+    clearStateCache();
+    const state = getState();
+    state.memories = [];
+
+    // 旧 statement 已退役，新 fact 用几乎相同的措辞重写 —— 应被拦
+    const saidMem = addMemory({
+        content: '守夜人说灯塔北侧的礁石群在涨潮时会被淹没',
+        type: MEMORY_TYPES.STATEMENT,
+        scope: 'world'
+    });
+    setMemoryLifecycle(saidMem.id, MEMORY_LIFECYCLE.SUPERSEDED);
+
+    const asFact = validateExtractedPayload({
+        new_memories: [{
+            type: MEMORY_TYPES.FACT,
+            content: '守夜人说灯塔北侧的礁石群在涨潮时会被淹没',
+            scope: 'world'
+        }]
+    }, getState().memories);
+    assert.ok(asFact);
+    assert.strictEqual(asFact.new_memories.length, 0, 'statement 换成 fact 重写同一事实，必须被复活门禁拦下');
+    assert.ok((asFact.rejections || []).some(r => r.code === 'RESURRECT_BLOCKED'));
+
+    // 旧 inference 已退役，新 fact 措辞相近 —— 不拦（认知演变轨迹必须保留）
+    const guessMem = addMemory({
+        content: '守夜人猜测礁石群下面藏着沉船的残骸',
+        type: MEMORY_TYPES.INFERENCE,
+        scope: 'world'
+    });
+    setMemoryLifecycle(guessMem.id, MEMORY_LIFECYCLE.SUPERSEDED);
+
+    const asFact2 = validateExtractedPayload({
+        new_memories: [{
+            type: MEMORY_TYPES.FACT,
+            content: '守夜人猜测礁石群下面藏着沉船的残骸',
+            scope: 'world'
+        }]
+    }, getState().memories);
+    assert.ok(asFact2);
+    assert.strictEqual(asFact2.new_memories.length, 1, 'inference 单独成族，不得因篇幅相近被误拦');
+    assert.strictEqual((asFact2.rejections || []).filter(r => r.code === 'RESURRECT_BLOCKED').length, 0);
+
+    state.memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 179);
+
+test('T180: 重复取代同一前驱被 schema 层留痕拒绝（SUPERSEDES_ALREADY_RETIRED）', () => {
+    mockContext.chatId = 'chat_t180_already_retired';
+    mockContext.chatMetadata = {};
+    clearStateCache();
+    const state = getState();
+    state.memories = [];
+
+    const origin = addMemory({ content: '渡口的木船只能载四个人', type: 'fact', scope: 'world' });
+    applyExtractedData(validateExtractedPayload({
+        new_memories: [{ type: 'fact', content: '渡口的木船换成了能载八人的新船', scope: 'world', supersedes: [origin.id] }]
+    }, getState().memories), 10);
+    const successor = getState().memories.find(m => m.supersedes && m.supersedes.includes(origin.id));
+    assert.ok(successor);
+
+    // 第二个候选又声称取代 origin —— 声明应被剔除且留痕，新条目本身仍入库
+    const second = validateExtractedPayload({
+        new_memories: [{ type: 'fact', content: '渡口的木船如今是一条铁皮驳船，能装十几个人', scope: 'world', supersedes: [origin.id] }]
+    }, getState().memories);
+
+    assert.ok(second);
+    assert.strictEqual(second.new_memories.length, 1, '新条目本身应正常入库（只丢声明）');
+    assert.ok(!second.new_memories[0].supersedes, '重复取代的声明必须被剔除');
+    const rej = (second.rejections || []).find(r => r.code === 'SUPERSEDES_ALREADY_RETIRED');
+    assert.ok(rej, '必须记录 SUPERSEDES_ALREADY_RETIRED 诊断');
+    assert.ok(rej.reason.includes('已被'), '诊断应说明该条已被谁取代: ' + rej.reason);
+
+    state.memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 180);

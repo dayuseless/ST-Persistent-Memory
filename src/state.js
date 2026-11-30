@@ -605,6 +605,26 @@ const RESURRECT_BLOCKING_LIFECYCLES = new Set([
 ]);
 
 /**
+ * 复活比对时的类型族（内部使用）。
+ *
+ * fact 与 statement 描述的都是"已经发生过的事"，区别只在于它是叙述还是某人亲口说的，
+ * 因此同一个事实在这两者之间改写时仍算同一件事 —— 否则模型把旧 statement 换成
+ * fact 重写一遍，就能绕开复活门禁（合并也会因"类型不一致"跳过，两边都不管）。
+ * inference（主观推测）单独成族，保护认知演变轨迹；todo 同理。
+ */
+const RESURRECT_TYPE_FAMILY = new Map([
+    [MEMORY_TYPES.FACT, 'assertion'],
+    [MEMORY_TYPES.STATEMENT, 'assertion']
+]);
+
+function areResurrectComparableTypes(a, b) {
+    if (a === b) return true;
+    const fa = RESURRECT_TYPE_FAMILY.get(a);
+    const fb = RESURRECT_TYPE_FAMILY.get(b);
+    return Boolean(fa) && fa === fb;
+}
+
+/**
  * 查找"已退役但仍与候选高度相似"的旧条目 (Dormant Resurrect Candidate)。
  *
  * 用途：在落库前挡住"被取代/被证伪的事实被重新提炼成一条全新条目"。
@@ -628,17 +648,33 @@ export function findDormantResurrectCandidate(state, candidate) {
     for (const existing of state.memories || []) {
         if (!existing || !RESURRECT_BLOCKING_LIFECYCLES.has(existing.lifecycle)) continue;
         if (declared.has(existing.id)) continue;                 // 正规换代：允许
-        if (existing.type !== candidate.type) continue;           // 类型不同不算同一事实
+        if (!areResurrectComparableTypes(existing.type, candidate.type)) continue; // 跨语义族不算同一事实
         if ((existing.scope || '') !== (scope || '')) continue;   // 跨权限范围不算复活
         if ((existing.character || '') !== character) continue;
         if (scope === MEMORY_SCOPE.SHARED && !areSetsEqual(existing.known_by, candidate.known_by || [])) continue;
 
-        const sim = calculateTextSimilarity(existing.content || '', candidate.content);
+        const sim = calculateTextSimilarity(getResurrectComparisonText(existing), candidate.content);
         if (sim >= RESURRECT_SIMILARITY) {
             return { ...existing, _resurrectSimilarity: sim };
         }
     }
     return null;
+}
+
+/**
+ * 取用于复活相似度比对的历史文本（内部使用）。
+ *
+ * 墓碑条目的 content 在归档清理时会被改写成 `[已归档结项: 前30字]`，
+ * 直接拿它比对会把相似度系统性拉低，让门禁对已归档的旧事实失效。
+ * 因此优先使用 content_digest（原文摘要），其次才是 content。
+ *
+ * @param {object} mem
+ * @returns {string}
+ */
+function getResurrectComparisonText(mem) {
+    if (!mem) return '';
+    if (typeof mem.content_digest === 'string' && mem.content_digest.trim()) return mem.content_digest;
+    return typeof mem.content === 'string' ? mem.content : '';
 }
 
 /**
@@ -656,6 +692,10 @@ function linkSupersedes(s, newId, supersedes) {
         if (typeof oldId !== 'string' || !oldId.trim() || oldId === newId) continue;
         const old = s.memories.find(m => m.id === oldId);
         if (!old) continue;
+        // 已经被别的条目取代过：绝不改写指针。
+        // 否则上一个后继会从这条链上脱落（它的 supersedes 还指着 old，而 old 已指向别人），
+        // 血缘追溯在这里断掉，而且旧的 superseded_by 信息无法恢复。
+        if (old.superseded_by && old.superseded_by !== newId) continue;
         old.superseded_by = newId;
         old.lifecycle = MEMORY_LIFECYCLE.SUPERSEDED;
         old.updated_at = new Date().toISOString();
@@ -1023,6 +1063,9 @@ export function purgeArchivedMemories() {
                     status: MEMORY_STATUS.ARCHIVED,
                     lifecycle: m.lifecycle,
                     content: m.is_tombstone ? m.content : `[已归档结项: ${m.content ? m.content.slice(0, 30) : m.id}]`,
+                    // 复活门禁要拿原文做相似度比对：墓碑 content 已被改写成"[已归档结项: 前30字]"，
+                    // 直接拿它比会把相似度拉低到门禁之下，等于给复活开绿灯。这里留一份原文摘要供比对。
+                    content_digest: m.content_digest || (m.is_tombstone ? m.content_digest : (m.content || '').slice(0, 80)) || undefined,
                     trigger_keys: [],
                     embedding: null,
                     embedding_hash: null,

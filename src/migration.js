@@ -291,6 +291,26 @@ export function importMemoryDataPackage(data, strategy = 'merge', state, batchUp
             }
         }
 
+        // 血缘指针一致性修补：导入包可能只带了后继条目、没带前驱（或反之），
+        // 留下指向不存在 ID 的 superseded_by。这种悬空指针会让注入器把条目
+        // 当作"已被替代"压制掉，而用户在血缘图里又找不到是谁替代的。
+        const liveIds = new Set(s.memories.map(m => m.id));
+        for (const m of s.memories) {
+            if (m.superseded_by && !liveIds.has(m.superseded_by)) {
+                m.superseded_by = undefined;
+            }
+            if (Array.isArray(m.supersedes)) {
+                const kept = m.supersedes.filter(id => liveIds.has(id));
+                if (kept.length > 0) m.supersedes = kept;
+                else delete m.supersedes;
+            }
+            if (Array.isArray(m.consolidated_from)) {
+                const kept = m.consolidated_from.filter(id => liveIds.has(id));
+                if (kept.length > 0) m.consolidated_from = kept;
+                else delete m.consolidated_from;
+            }
+        }
+
         return {
             success: true,
             count: importedCount,

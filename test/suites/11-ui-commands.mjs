@@ -16,7 +16,7 @@ import { DEFAULT_SETTINGS, MEMORY_LIFECYCLE, MEMORY_STATUS, STATUS_BAR_DOCKS, ST
 import { buildAndInjectMemoryPrompt, getLastInjectionSnapshot } from '../../src/injector.js';
 import { getGlobalApi } from '../../src/sdk.js';
 import { applyInactivitySleep, batchUpdate, clearStateCache, getSettings, getState, loadCurrentState, updateScene, updateSettings } from '../../src/state.js';
-import { API_PRESETS, importSillyTavernApiConfig, initUI, renderMemoryCard, resetBubblePosition, restoreRecommendedDefaults, showAdvancedSettingsModal, showInjectionInspectorModal, showPromoteLoreModal, togglePanel, applyGameplayPreset as uiApplyGameplayPreset, executePresetCommand as uiExecutePresetCommand, executeRememberCommand as uiExecuteRememberCommand, executeSceneCommand as uiExecuteSceneCommand, GAMEPLAY_PRESETS as uiGameplayPresets, getBubbleState as uiGetBubbleState, registerSlashCommands as uiRegisterSlashCommands, setBubbleState as uiSetBubbleState } from '../../src/ui.js';
+import { API_PRESETS, importSillyTavernApiConfig, initUI, renderMemoryCard, renderAdmissionDiagnostics, resetBubblePosition, restoreRecommendedDefaults, showAdvancedSettingsModal, showInjectionInspectorModal, showPromoteLoreModal, togglePanel, applyGameplayPreset as uiApplyGameplayPreset, executePresetCommand as uiExecutePresetCommand, executeRememberCommand as uiExecuteRememberCommand, executeSceneCommand as uiExecuteSceneCommand, GAMEPLAY_PRESETS as uiGameplayPresets, getBubbleState as uiGetBubbleState, registerSlashCommands as uiRegisterSlashCommands, setBubbleState as uiSetBubbleState } from '../../src/ui.js';
 import { createFloatingButton as bubbleCreateFloatingButton, resetBubblePosition as bubbleResetBubblePosition, scheduleBubbleRest as bubbleScheduleRest, wakeBubble as bubbleWakeBubble, getBubbleState, setBubbleState } from '../../src/ui/bubble.js';
 import { renderMemoryCard as cardsRenderMemoryCard } from '../../src/ui/cards.js';
 import { applyGameplayPreset, API_PRESETS as commonApiPresets, estimateTokens as commonEstimateTokens, restoreRecommendedDefaults as commonRestoreDefaults, escapeHtml, GAMEPLAY_PRESETS } from '../../src/ui/common.js';
@@ -1598,3 +1598,46 @@ test('T134: 场景外挂状态栏全局 SDK 开放接口与响应式事件广播
         loadCurrentState();
     }
 }, 134);
+
+test('T181: 准入诊断面板可渲染——复活拦截需可见且可读，无诊断时不占位', () => {
+    // 空诊断：不渲染任何占位
+    assert.strictEqual(renderAdmissionDiagnostics({}), '', '没有诊断时不得输出任何 HTML');
+    assert.strictEqual(renderAdmissionDiagnostics({ last_digest_rejections: [], last_digest_downgrades: [] }), '',
+        '空数组同样不得占位');
+
+    // 含复活拦截：必须出现"复活拦截"标签、理由与候选摘要
+    const html = renderAdmissionDiagnostics({
+        last_digest_rejections: [
+            {
+                code: 'RESURRECT_BLOCKED',
+                reason: '与已退役记忆(superseded)「码头仓库的钥匙在李四手里」相似度 82%，疑似复活旧事实',
+                snippet: '码头仓库的钥匙在李四手里，他今天又去开过门'
+            },
+            {
+                code: 'INVALID_TYPE',
+                reason: '记忆类型 "dialogue_summary" 非法，拒绝入库',
+                snippet: '一段被误标类型的摘要'
+            }
+        ],
+        last_digest_downgrades: [
+            { reason: '归属角色 "日向花火" 不在授权参与者名单内，已降级为共享剧情事实', snippet: '花火独自潜入' }
+        ]
+    });
+
+    assert.ok(html.includes('复活拦截'), '复活拦截必须有独立标签，不能和普通拦截混为一谈');
+    assert.ok(html.includes('相似度 82%'), '必须展示相似度，用户才能判断是否误伤');
+    assert.ok(html.includes('码头仓库的钥匙在李四手里，他今天又去开过门'), '必须展示候选原文摘要');
+    assert.ok(html.includes('权限降级'), '降级条目也要有标签');
+    assert.ok(html.includes('其中复活拦截 1 条'), '汇总行需单独点出复活拦截数量');
+    assert.ok(html.includes('<details>'), '诊断应折叠展示，避免常驻占用面板空间');
+
+    // XSS 防线：候选文本里的标签必须被转义
+    const xss = renderAdmissionDiagnostics({
+        last_digest_rejections: [{
+            code: 'RESURRECT_BLOCKED',
+            reason: '测试',
+            snippet: '<img src=x onerror=alert(1)>'
+        }]
+    });
+    assert.ok(!xss.includes('<img src=x'), '候选摘要必须转义，不得注入 HTML');
+}, 181);

@@ -744,7 +744,8 @@ test('T173: 缓冲层接住被动态名额挤下来的余温条目，超窗的�
         maxTotalMemoryTokens: 1200,
         maxTriggeredCount: 2,
         maxWarmCount: 3,
-        maxPinnedCount: 0,
+        // 注意：maxPinnedCount=0 的语义是"未设置 → 按预算动态扩容(至少 5)"，
+        // 不是"关闭常驻"。本用例没有常驻条目，所以不设它。
         warmWindowTurns: 6
     });
     mockContext.chatId = 'chat_t173_warm';
@@ -815,3 +816,111 @@ test('T173: 缓冲层接住被动态名额挤下来的余温条目，超窗的�
     clearStateCache();
     loadCurrentState();
 }, 173);
+
+test('T176: 激活楼层晚于当前楼层的异常条目不得被当成"刚热过"混进缓冲层', () => {
+    updateSettings({
+        enabled: true,
+        mode: 'async',
+        maxTotalMemoryTokens: 1200,
+        maxTriggeredCount: 1,
+        maxWarmCount: 3,
+        warmWindowTurns: 6,
+        // 关掉语义通道，让排序只由词法命中决定，避免向量相似度抹平两条的差距
+        semanticRetrievalEnabled: false
+    });
+    mockContext.chatId = 'chat_t176_negative_age';
+    mockContext.chatMetadata = {};
+    mockContext.chat = [{ is_user: true, mes: '我们继续在这片山谷里探险' }];
+    for (let i = 0; i < 8; i++) mockContext.chat.push({ is_user: false, name: '角色A', mes: `第${i}句：探险继续。` });
+    clearStateCache();
+
+    batchUpdate(() => {
+        const s = getState();
+        s.scene = { location: '神秘山谷', in_scene_characters: ['角色A', '玩家'], time: '午后' };
+        s.memories = [
+            // 正常条目：两个触发词都命中对话，占掉唯一的动态名额
+            {
+                id: 'mem_normal_fresh',
+                type: 'fact',
+                content: '山谷探险时发现异常足迹，方向通往北侧密林',
+                trigger_keys: ['探险', '山谷'],
+                scope: 'world',
+                status: MEMORY_STATUS.TRIGGERED,
+                lifecycle: MEMORY_LIFECYCLE.ACTIVE,
+                floor: 2,
+                last_activated_floor: 7
+            },
+            // 负龄条目：只命中一个触发词 → 溢出到缓冲判断；且 last_activated_floor 比当前楼层还新
+            {
+                id: 'mem_neg_age',
+                type: 'fact',
+                content: '北侧密林的灌木被压出过一条窄道',
+                trigger_keys: ['探险'],
+                scope: 'world',
+                status: MEMORY_STATUS.TRIGGERED,
+                lifecycle: MEMORY_LIFECYCLE.ACTIVE,
+                floor: 30,
+                last_activated_floor: 99
+            }
+        ];
+    });
+
+    buildAndInjectMemoryPrompt();
+    const snapshot = getLastInjectionSnapshot(false);
+    const recalled = snapshot.recalledMemories || [];
+    const suppressed = snapshot.suppressedMemories || [];
+
+    assert.strictEqual(recalled.filter(r => r.id === 'mem_neg_age').length, 0,
+        '负龄条目绝不能被当作新鲜条目注入');
+    const hit = suppressed.find(s => s.id === 'mem_neg_age');
+    assert.ok(hit, '负龄条目必须出现在压制诊断里');
+    assert.ok(hit.reason.includes('楼层数据异常'), '压制理由应点明楼层数据异常: ' + (hit.reason || ''));
+    assert.ok(hit.fix && hit.fix.includes('激活楼层'), '必须给出可执行修复: ' + (hit.fix || ''));
+
+    getState().memories = [];
+    updateSettings({ maxTriggeredCount: 5, maxWarmCount: 3, maxTotalMemoryTokens: 450 });
+    clearStateCache();
+    loadCurrentState();
+}, 176);
+
+test('T177: 透视镜召回列表顺序必须与实际注入文本顺序一致（均为发生楼层正序）', () => {
+    updateSettings({ enabled: true, mode: 'async', maxTotalMemoryTokens: 1200, maxPinnedCount: 2, maxTriggeredCount: 10, maxWarmCount: 3 });
+    mockContext.chatId = 'chat_t177_snapshot_order';
+    mockContext.chatMetadata = {};
+    mockContext.chat = [
+        { is_user: true, mes: '继续在山谷里探险' },
+        { is_user: false, name: '角色A', mes: '沿着溪流往北走。' }
+    ];
+    clearStateCache();
+
+    batchUpdate(() => {
+        const s = getState();
+        s.scene = { location: '神秘山谷', time: '午后', in_scene_characters: ['角色A', '玩家'] };
+        s.memories = [
+            { id: 'mem_o_05', type: 'fact', content: '第五层：溪边出现了陌生脚印', trigger_keys: ['探险'], scope: 'world', status: MEMORY_STATUS.TRIGGERED, lifecycle: MEMORY_LIFECYCLE.ACTIVE, floor: 5 },
+            { id: 'mem_o_01', type: 'fact', content: '第一层：山谷入口竖着古旧界碑', trigger_keys: ['探险'], scope: 'world', status: MEMORY_STATUS.TRIGGERED, lifecycle: MEMORY_LIFECYCLE.ACTIVE, floor: 1 },
+            { id: 'mem_o_03', type: 'fact', content: '第三层：林中发现被折断的箭矢', trigger_keys: ['探险'], scope: 'world', status: MEMORY_STATUS.TRIGGERED, lifecycle: MEMORY_LIFECYCLE.ACTIVE, floor: 3 },
+            { id: 'mem_o_p2', type: 'fact', content: '常驻：队伍的目标是找到山谷深处的祭坛', scope: 'world', status: MEMORY_STATUS.PINNED, lifecycle: MEMORY_LIFECYCLE.ACTIVE, floor: 2 }
+        ];
+    });
+
+    const text = buildAndInjectMemoryPrompt();
+    const snapshot = getLastInjectionSnapshot(false);
+    const recalledIds = (snapshot.recalledMemories || []).map(r => r.id);
+
+    assert.deepStrictEqual(recalledIds, ['mem_o_p2', 'mem_o_01', 'mem_o_03', 'mem_o_05'],
+        '快照顺序应为：常驻在前，其余按 floor 正序');
+
+    // 注入正文里的出现位置必须与快照顺序同向
+    const positions = ['常驻：队伍的目标是找到山谷深处的祭坛', '第一层：山谷入口竖着古旧界碑', '第三层：林中发现被折断的箭矢', '第五层：溪边出现了陌生脚印']
+        .map(t => text.indexOf(t));
+    assert.ok(positions.every(p => p > -1), '四条都应出现在注入正文中');
+    for (let i = 1; i < positions.length; i++) {
+        assert.ok(positions[i - 1] < positions[i],
+            `正文顺序必须与快照一致，第 ${i} 条位置异常: ${positions.join('/')}`);
+    }
+
+    getState().memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 177);

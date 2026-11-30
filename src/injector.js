@@ -187,6 +187,35 @@ export function formatMemoryLine(mem, prefix, loreTag, extraWarning, template = 
 /**
  * 组装情境快照行列表
  */
+/**
+ * 构造透视镜快照里的单条召回记录（内部使用）。
+ *
+ * 抽出来是为了让"常驻/动态/缓冲"三条路径共用同一份字段，
+ * 免得新增一层时漏字段（之前 warm 层就因为手写两份而字段不一致）。
+ *
+ * @param {{mem:object,tokens:number,extraWarning?:string}} item
+ * @param {string} reason
+ * @param {object} [extra]
+ * @returns {object}
+ */
+function buildRecalledEntry(item, reason, extra = {}) {
+    const mem = item.mem || {};
+    return {
+        id: mem.id,
+        content: mem.content,
+        type: mem.type,
+        scope: mem.scope,
+        character: mem.character,
+        known_by: mem.known_by,
+        status: mem.status,
+        floor: Number.isInteger(mem.floor) ? mem.floor : 0,
+        tokens: item.tokens,
+        extraWarning: item.extraWarning || '',
+        reason,
+        ...extra
+    };
+}
+
 export function assembleSceneLines(location, time, action, tension, unresolved, inScene, template = 'standard') {
     if (template === INJECTION_TEMPLATES.XML) {
         const lines = ['<scene_state>'];
@@ -685,7 +714,11 @@ export function buildAndInjectMemoryPrompt(options = {}) {
             if (item.wasArchived) return false; // 沉睡条目不进缓冲，唤醒仍走动态门槛
             const lastFloor = Number(item.mem.last_activated_floor);
             if (!Number.isInteger(lastFloor) || lastFloor <= 0) return false;
-            return (currentTurn - lastFloor) <= warmWindow;
+            const age = currentTurn - lastFloor;
+            // age < 0 说明楼层回退或数据异常（extractor 会在裁剪/回退时校准基准）；
+            // 负龄绝不能被当成"刚热过"，否则异常条目会长期霸占缓冲名额。
+            if (age < 0) return false;
+            return age <= warmWindow;
         });
         // 越近热过的越靠前：缓冲是"余温"，不是随机替补
         warmPool.sort((a, b) => (Number(b.mem.last_activated_floor) || 0) - (Number(a.mem.last_activated_floor) || 0));
@@ -706,15 +739,21 @@ export function buildAndInjectMemoryPrompt(options = {}) {
     for (const item of overflowCandidates) {
         if (warmSelectedIds.has(item.mem.id)) continue;
         const lastFloor = Number(item.mem.last_activated_floor);
-        const isFresh = Number.isInteger(lastFloor) && lastFloor > 0 && (currentTurn - lastFloor) <= warmWindow;
+        const age = Number.isInteger(lastFloor) && lastFloor > 0 ? (currentTurn - lastFloor) : null;
+        const isFresh = age !== null && age >= 0 && age <= warmWindow;
+        const isNegativeAge = age !== null && age < 0;
         suppressedCandidates.push({
             mem: item.mem,
             reason: isFresh
                 ? `超出动态激活条数上限 (已达 ${maxTriggered} 条)，且缓冲层已满 (${maxWarm} 条)`
-                : `超出动态激活条数上限 (已达 ${maxTriggered} 条)，且已超出缓冲余温窗口 (${warmWindow} 层)`,
+                : (isNegativeAge
+                    ? `超出动态激活条数上限 (已达 ${maxTriggered} 条)，且激活楼层 (${lastFloor}) 晚于当前楼层 (${currentTurn})，楼层数据异常`
+                    : `超出动态激活条数上限 (已达 ${maxTriggered} 条)，且已超出缓冲余温窗口 (${warmWindow} 层)`),
             fix: maxWarm === 0
                 ? '缓冲层被关闭（maxWarmCount=0）：调高它，或把这条设为常驻'
-                : '若这条必须稳定出现，置顶为常驻（PINNED）',
+                : (isNegativeAge
+                    ? '该条 last_activated_floor 比当前楼层还新（楼层回退或导入脏数据），在控制台重置它的激活楼层'
+                    : '若这条必须稳定出现，置顶为常驻（PINNED）'),
             score: item.score
         });
     }
@@ -845,54 +884,27 @@ export function buildAndInjectMemoryPrompt(options = {}) {
             unresolved: scene.unresolved || '',
             lines: sceneLines
         },
+        // 溯序必须与实际注入的文本顺序一致：常驻 → 场景条目（缓冲+动态，按发生楼层正序）
+        // 否则透视镜里看到的顺序和模型读到的不是一回事
         recalledMemories: [
-            ...selectedPinnedItems.map(item => ({
-                id: item.mem.id,
-                content: item.mem.content,
-                type: item.mem.type,
-                scope: item.mem.scope,
-                character: item.mem.character,
-                known_by: item.mem.known_by,
-                status: item.mem.status,
-                tokens: item.tokens,
-                extraWarning: item.extraWarning || '',
-                reason: '常驻置顶 (Pinned)',
-                score: 1.0,
-                fusionMethod: 'pinned'
-            })),
-            ...selectedTriggeredItems.map(item => ({
-                id: item.mem.id,
-                content: item.mem.content,
-                type: item.mem.type,
-                scope: item.mem.scope,
-                character: item.mem.character,
-                known_by: item.mem.known_by,
-                status: item.mem.status,
-                tokens: item.tokens,
-                extraWarning: item.extraWarning || '',
-                reason: item.wasArchived ? '沉睡唤醒 (Wake-Up)' : '动态匹配激活 (Triggered)',
-                score: item.score,
-                rrfScore: item.rrfScore,
-                semanticRank: item.semanticRank,
-                lexicalRank: item.lexicalRank,
-                semanticScore: item.semanticScore,
-                lexicalScore: item.lexicalScore,
-                fusionMethod: item.fusionMethod || (isRrfMode ? 'rrf' : 'linear')
-            })),
-            ...selectedWarmItems.map(item => ({
-                id: item.mem.id,
-                content: item.mem.content,
-                type: item.mem.type,
-                scope: item.mem.scope,
-                character: item.mem.character,
-                known_by: item.mem.known_by,
-                status: item.mem.status,
-                tokens: item.tokens,
-                extraWarning: item.extraWarning || '',
-                reason: `缓冲层 (Warm, 最近激活第 ${item.mem.last_activated_floor} 层)`,
-                score: item.score,
-                fusionMethod: item.fusionMethod || (isRrfMode ? 'rrf' : 'linear')
-            }))
+            ...selectedPinnedItems.map(item => buildRecalledEntry(item, '常驻置顶 (Pinned)', { score: 1.0, fusionMethod: 'pinned' })),
+            ...orderedActiveItems.map(item => {
+                const isWarm = selectedWarmItems.includes(item);
+                const reason = isWarm
+                    ? `缓冲层 (Warm, 最近激活第 ${item.mem.last_activated_floor} 层)`
+                    : (item.wasArchived ? '沉睡唤醒 (Wake-Up)' : '动态匹配激活 (Triggered)');
+                return buildRecalledEntry(item, reason, {
+                    score: item.score,
+                    rrfScore: item.rrfScore,
+                    semanticRank: item.semanticRank,
+                    lexicalRank: item.lexicalRank,
+                    semanticScore: item.semanticScore,
+                    lexicalScore: item.lexicalScore,
+                    fusionMethod: isWarm
+                        ? (item.fusionMethod || (isRrfMode ? 'rrf' : 'linear'))
+                        : (item.fusionMethod || (isRrfMode ? 'rrf' : 'linear'))
+                });
+            })
         ],
         suppressedMemories: suppressedCandidates.map(item => ({
             id: item.mem?.id || '',

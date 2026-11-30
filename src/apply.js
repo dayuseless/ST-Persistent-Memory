@@ -93,6 +93,11 @@ export function applyExtractedData(payload, floor = 0) {
                         // 本条声明取代的旧条目 (与旧条目 superseded_by 互为镜像，由 addMemory 建双向指针)
                         supersedes: Array.isArray(m.supersedes) ? m.supersedes : undefined,
                         floor: floor
+                    }, {
+                        // 这里必须沿用提炼来源：这批数据刚在 validateExtractedPayload 里按
+                        // 'ai_extraction' 规则（含剧情实体降级）校验过。若此处退回默认的
+                        // 'add_memory'，会拿人工录入的严格规则再判一次，把已降级的条目二次拒掉。
+                        source: 'ai_extraction'
                     });
                     if (added) addedCount++;
                 }

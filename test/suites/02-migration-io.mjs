@@ -14,7 +14,7 @@ import { default as assert } from 'assert';
 import { normalizeAndValidateMemory } from '../../src/acl.js';
 import { DEFAULT_STATE, EXTENSION_VERSION, MEMORY_LIFECYCLE, MEMORY_SCOPE, MEMORY_TYPES, MODULE_NAME } from '../../src/config.js';
 import { exportMemoryDataPackage as migExportPackage, importMemoryDataPackage as migImportPackage, migrateMemoryItems as migMigrateItems, migrateLegacyState as migMigrateState, sanitizeMemoryId as migSanitizeId } from '../../src/migration.js';
-import { batchUpdate, clearStateCache, exportMemoryData, getState, importMemoryData, loadCurrentState } from '../../src/state.js';
+import { addMemory, batchUpdate, clearStateCache, exportMemoryData, getState, importMemoryData, loadCurrentState, purgeArchivedMemories, setMemoryLifecycle, updateMemory } from '../../src/state.js';
 import { renderMemoryCard } from '../../src/ui.js';
 
 useSuite('migration');
@@ -354,3 +354,88 @@ test('T135: 备份导入缺少知情范围与角色字段时保守默认归属 C
         loadCurrentState();
     }
 }, 135);
+
+test('T178: 备份导入后清理悬空血缘指针（指向不存在条目的 superseded_by / supersedes / consolidated_from）', () => {
+    mockContext.chatId = 'chat_t178_dangling';
+    mockContext.chatMetadata = {};
+    clearStateCache();
+
+    const state = getState();
+    state.memories = [];
+
+    const result = importMemoryData({
+        memories: [
+            {
+                id: 'mem_dangling_1',
+                content: '旧灯塔的守夜人已经换过三任',
+                type: 'fact',
+                scope: 'world',
+                lifecycle: MEMORY_LIFECYCLE.SUPERSEDED,
+                // 后继条目不在导入包里 —— 典型的"只导出了前驱"
+                superseded_by: 'mem_not_in_package'
+            },
+            {
+                id: 'mem_dangling_2',
+                content: '灯塔北侧的礁石群在涨潮时会被淹没',
+                type: 'fact',
+                scope: 'world',
+                lifecycle: MEMORY_LIFECYCLE.ACTIVE,
+                supersedes: ['mem_also_missing'],
+                consolidated_from: ['mem_gone_too']
+            }
+        ]
+    }, 'replace');
+
+    assert.ok(result && result.success, '导入应成功');
+
+    const after1 = getState().memories.find(m => m.id === 'mem_dangling_1');
+    const after2 = getState().memories.find(m => m.id === 'mem_dangling_2');
+    assert.ok(after1 && after2, '两条记忆都应导入');
+    assert.ok(!after1.superseded_by, '悬空的 superseded_by 必须被清空，否则注入器会误判"已被替代"');
+    assert.ok(!Array.isArray(after2.supersedes) || after2.supersedes.length === 0, '悬空的 supersedes 必须被清空');
+    assert.ok(!Array.isArray(after2.consolidated_from) || after2.consolidated_from.length === 0, '悬空的 consolidated_from 必须被清空');
+
+    getState().memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 178);
+
+test('T182: 归档墓碑经备份往返后仍保留 is_tombstone 与 content_digest（防标题层层嵌套、防门禁失明）', () => {
+    mockContext.chatId = 'chat_t182_tombstone_roundtrip';
+    mockContext.chatMetadata = {};
+    clearStateCache();
+
+    const state = getState();
+    state.memories = [];
+
+    // 先造一条带完整血缘（前驱 + 真实后继）的退役条目，再 purge 成墓碑
+    const oldMem = addMemory({ content: '旧码头的吊机早已锈死，无法再吊起货柜', type: 'fact', scope: 'world' });
+    const successor = addMemory({ content: '新码头换上了电动龙门吊，可以吊起冷链货柜', type: 'fact', scope: 'world' });
+    setMemoryLifecycle(oldMem.id, MEMORY_LIFECYCLE.SUPERSEDED);
+    updateMemory(oldMem.id, { superseded_by: successor.id });
+    purgeArchivedMemories();
+
+    const tombBefore = getState().memories.find(m => m.id === oldMem.id);
+    assert.ok(tombBefore && tombBefore.is_tombstone, '前置条件：应为墓碑');
+    const digestBefore = tombBefore.content_digest;
+    assert.ok(typeof digestBefore === 'string' && digestBefore.length > 0, '前置条件：墓碑应有原文摘要');
+
+    // 导出 → 导入（replace）→ 检查墓碑属性没有被白名单洗掉
+    const exported = exportMemoryData();
+    importMemoryData(exported, 'replace');
+
+    const tombAfter = getState().memories.find(m => m.id === oldMem.id);
+    assert.ok(tombAfter, '墓碑应仍在库中');
+    assert.strictEqual(tombAfter.is_tombstone, true, 'is_tombstone 必须在白名单里透传，否则下次 purge 会二次套壳');
+    assert.strictEqual(tombAfter.content_digest, digestBefore, 'content_digest 必须原样保留，否则复活门禁对已归档条目失明');
+
+    // 再 purge 一次，content 不得出现"[已归档结项: [已归档结项:"的嵌套
+    purgeArchivedMemories();
+    const tombTwice = getState().memories.find(m => m.id === oldMem.id);
+    assert.ok(tombTwice, '二次 purge 后墓碑仍应存在');
+    assert.ok(!tombTwice.content.includes('[已归档结项: [已归档结项:'), '墓碑标题绝不能被层层包裹: ' + tombTwice.content);
+
+    getState().memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 182);

@@ -173,6 +173,16 @@ export function validateExtractedPayload(raw, currentMemories = [], allowedParti
                         recordRejection(item, `supersedes 试图以 world 取代 ${oldScope} 条目 (${sid})，拒绝该声明`, 'SUPERSEDES_SCOPE_ESCALATION');
                         continue;
                     }
+                    // 已被别的条目取代过：这条链的尾已经不是它了，再挂一次会让上一个后继脱落。
+                    // 这里剔除声明并留痕，免得模型以为换代成功、实际什么都没发生。
+                    if (old.superseded_by && old.superseded_by !== sid) {
+                        recordRejection(
+                            item,
+                            `supersedes 指向的条目 (${sid}) 已被 ${old.superseded_by} 取代，不能重复取代；若要延续该链，请取代 ${old.superseded_by}`,
+                            'SUPERSEDES_ALREADY_RETIRED'
+                        );
+                        continue;
+                    }
                     kept.push(sid);
                 }
                 if (kept.length > 0) {
