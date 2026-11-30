@@ -638,3 +638,62 @@ test('T165: witness=false 默认不注入、PINNED 人工接管强制可见、�
 
     state.memories = [];
 }, 165);
+
+test('T171: superseded_by 有值但 lifecycle 仍为 active 的脏数据 → 不注入且给可执行修复', () => {
+    updateSettings({ mode: 'async', maxTotalMemoryTokens: 450, maxTriggeredCount: 10, maxPinnedCount: 5, semanticRetrievalEnabled: true });
+    const state = getState();
+    state.memories = [
+        {
+            id: 'mem_dirty_superseded',
+            type: 'fact',
+            content: '码头仓库的钥匙在李四手里',
+            scope: 'world',
+            status: MEMORY_STATUS.TRIGGERED,
+            lifecycle: MEMORY_LIFECYCLE.ACTIVE,
+            // 状态流转只落了一半：指针写好了，lifecycle 没改
+            superseded_by: 'mem_new_owner'
+        },
+        {
+            id: 'mem_clean_control',
+            type: 'fact',
+            content: '港口今天起了大雾',
+            scope: 'world',
+            status: MEMORY_STATUS.PINNED,
+            lifecycle: MEMORY_LIFECYCLE.ACTIVE,
+            trigger_keys: ['港口', '大雾']
+        }
+    ];
+    state.scene = {
+        location: '码头仓库',
+        time: '清晨',
+        action: '众人在核对货物清单',
+        tension: '平静',
+        unresolved: '',
+        in_scene_characters: ['李子旋', '龙族']
+    };
+    mockContext.name1 = '李子旋';
+    mockContext.name2 = '龙族';
+    mockContext.groupId = null;
+    mockContext.characters = [{ name: '龙族' }];
+    mockContext.this_chid = 0;
+    mockContext.characterId = 0;
+    let injected = '';
+    mockContext.setExtensionPrompt = (key, prompt) => {
+        if (key === 'PERSISTENT_MEMORY_INJECT') injected = prompt;
+    };
+
+    buildAndInjectMemoryPrompt();
+    const text = injected || '';
+
+    assert.ok(!text.includes('码头仓库的钥匙在李四手里'), '已被取代却仍标 active 的脏数据不得注入');
+    assert.ok(text.includes('港口今天起了大雾'), '干净条目必须照常注入（门禁不得误伤）');
+
+    const snapshot = getLastInjectionSnapshot(false);
+    const suppressed = (snapshot && snapshot.suppressedMemories) || [];
+    const hit = suppressed.find(s => s.id === 'mem_dirty_superseded');
+    assert.ok(hit, '脏数据条目必须出现在压制诊断中');
+    assert.ok(hit.reason.includes('superseded_by'), '压制理由应点名 superseded_by: ' + (hit.reason || ''));
+    assert.ok(hit.fix && hit.fix.includes('superseded'), '压制项必须带可执行修复指引（把 lifecycle 改为 superseded）: ' + (hit.fix || ''));
+
+    state.memories = [];
+}, 171);

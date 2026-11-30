@@ -1,5 +1,5 @@
 /**
- * 注入引擎 (v0.1.56)
+ * 注入引擎 (v0.1.57)
  * 严格落实：
  * 1. P0 统一 ACL 准出端 (Egress) 访问控制与 POV 知情范围路由
  * 2. P1-01 角色级知情范围严格路由 (生成主体 POV 与现场角色集合严格解耦)
@@ -461,6 +461,18 @@ export function buildAndInjectMemoryPrompt(options = {}) {
                 mem,
                 reason: '主角未亲历或未被告知 (witness=false)',
                 fix: '若主角已目睹/被告知，重新提炼并标注 witness:true；若这条必须出现，置顶该条（PINNED）强制注入',
+                score: 0
+            });
+            continue;
+        }
+
+        // 规则 F：脏数据兜底——superseded_by 已指向后继条目，但 lifecycle 仍是 active
+        // 说明状态流转没写全（提炼时只落地了新条目、没退役旧条目）。此时不得注入，避免新旧两版事实同时在场
+        if (mem.superseded_by && (!mem.lifecycle || mem.lifecycle === MEMORY_LIFECYCLE.ACTIVE)) {
+            suppressedCandidates.push({
+                mem,
+                reason: `已被替代 (superseded_by: ${mem.superseded_by}) 但仍标记活跃，疑似状态流转未落全`,
+                fix: '在控制台把该条 lifecycle 改为 superseded（或重新提炼一次，让它被正常取代）',
                 score: 0
             });
             continue;

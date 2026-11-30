@@ -5,7 +5,7 @@
  * 2. 提炼候选活跃记忆场景化过滤 (filterMemoriesForDigest)
  * 3. 提炼/伴随结构化数据原子写回与生命周期流转 (applyExtractedData)
  *
- * @version 0.1.56
+ * @version 0.1.57
  */
 
 import { MODULE_NAME, MEMORY_LIFECYCLE, MEMORY_SCOPE } from './config.js';
@@ -90,6 +90,8 @@ export function applyExtractedData(payload, floor = 0) {
                         known_by: m.known_by,
                         lorebook_ref: m.lorebook_ref,
                         witness: m.witness,
+                        // 本条声明取代的旧条目 (与旧条目 superseded_by 互为镜像，由 addMemory 建双向指针)
+                        supersedes: Array.isArray(m.supersedes) ? m.supersedes : undefined,
                         floor: floor
                     });
                     if (added) addedCount++;

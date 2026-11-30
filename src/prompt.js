@@ -1,5 +1,5 @@
 /**
- * 持续记忆提示词模板与元指令编排模块 (Prompt Templates & Meta-Instructions, v0.1.56)
+ * 持续记忆提示词模板与元指令编排模块 (Prompt Templates & Meta-Instructions, v0.1.57)
  * 职责：
  * 1. 异步提炼提示词模板组装 (buildDigestPrompt)
  * 2. 历史全量回溯分批提炼提示词组装 (buildBacklogDigestPrompt)
@@ -84,6 +84,10 @@ export function buildDigestPrompt({
    - true：该事实在对话正文中被明确呈现为主角亲历——在场目睹、亲身参与、或被人直接告知。
    - false：该事实发生在主角视野之外——某角色单独的心理活动、背地里的私下行动、主角不在场的对话，且事后无人告知。
    - witness 只描述"主角是否亲历或被告知"，与 scope / known_by 的权限语义相互独立：不要用 witness 代替 scope，也不要用 scope 代替 witness。
+12. 【有替代物才算取代 (supersedes)】：只有当一条新记忆**替换**了某条已有记忆（同一事实的新版本：伤势从重伤变为痊愈、身份从隐瞒变为公开、约定从待定变为改写），才在该新记忆里写 "supersedes": ["被替换的旧记忆ID"]（最多 3 条，ID 必须出现在上方活跃记忆库中）。
+   - 有替代物 → supersedes；只是状态结束、没有后继事实 → 只用 lifecycle_updates。
+   - 两者都不写也行，但请勿用"新条目"的方式重写一件已经存在且仍在生效的事实——重复陈述会被判定为复活旧事实而拒绝入库。
+   - 不得用 world 条目取代 character / shared 条目（那是把私事洗成公共知识，会被拒绝）。
 
 【已有现场状态】：
 ${currentScene}
@@ -118,7 +122,8 @@ ${UNTRUSTED_TRACE_FOOTER}
       "known_by": ["知情角色A", "知情角色B"],
       "witness": true 或 false,
       "lorebook_ref": { "entry_uid": 1, "entry_name": "条目名称", "book": "世界书名称" },
-      "status": "triggered"
+      "status": "triggered",
+      "supersedes": ["被本条取代的旧记忆ID"]
     }
   ],
   "lifecycle_updates": [

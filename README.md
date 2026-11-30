@@ -1,6 +1,6 @@
 # SillyTavern 持续记忆插件 (ST-Persistent-Memory)
 
-[![Version](https://img.shields.io/badge/version-v0.1.56-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
+[![Version](https://img.shields.io/badge/version-v0.1.57-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.12.0+-purple.svg)](https://github.com/SillyTavern/SillyTavern)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -119,7 +119,7 @@
 
 ### 方式二：手动离线包安装
 
-1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.56.zip`。
+1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.57.zip`。
 2. 解压到 SillyTavern 的扩展目录中：
    ```text
    SillyTavern/public/scripts/extensions/third-party/ST-Persistent-Memory/
@@ -255,6 +255,17 @@ node test/test-matrix.mjs
 ---
 
 ## 📝 版本历史
+
+### v0.1.57 (记忆取代边 `supersedes` 补完、复活门禁；170 项测试)
+
+`superseded_by` 之前只做了一半：能挡住"合并进旧条目"，挡不住"同一事实被重写成一条全新条目"——被取代的旧事实会以副本形式复活。这版把它补成一对双向边，并加了一道理性门禁：
+
+- **`supersedes` 正向声明**：新条目可写 `"supersedes": ["旧记忆ID"]`（≤3 条，ID 必须存在于当前库）。落库后自动建双向指针：旧条目 `superseded_by` 指向新条目、`lifecycle` 置为 `superseded`；新条目 `supersedes` 只记录真正联通的 ID。融合分支同样支持（新内容融进既有条目时也能承担取代职责）。
+- **声明校验（schema 层）**：引用不存在的 ID、自我取代、`world` 取代 `character`/`shared`（把私事洗成公共知识）三种情况只丢弃该声明并记诊断，不影响新条目本身入库。
+- **规则 E 复活门禁（不依赖模型标注）**：候选与已退役（`superseded`/`refuted`）条目同类型、同 scope/character、相似度 ≥0.80 且未声明取代它 → **不落库**，记 `RESURRECT_BLOCKED` 诊断（含旧条目摘要与相似度）。合并阈值是 0.86，所以 0.80–0.86 这段原先"既不合并不拦截"的空档被补上了。摘要输出"其中复活拦截 N 条"。
+- **规则 F 脏数据兜底**：`superseded_by` 有值但 `lifecycle` 仍是 `active`（状态只落了一半）→ 不注入，压制诊断给 `fix`："把该条 lifecycle 改为 superseded"。
+- **提示词**：两套提炼模板新增第 12 条规则与 `supersedes` 字段示例，明确"有替代物写 supersedes，只是状态结束走 lifecycle_updates"。
+- **测试**：T169（声明取代 → 双向指针、旧条退役、旧不注入新注入）、T170（未声明却与退役条目相似度 0.82 → 拦截且不落库；同候选声明取代则放行）、T171（脏数据 `superseded_by` + `active` → 不注入且 `fix` 可读）；共 170/170。
 
 ### v0.1.56 (在场判定改为"现推"、压制诊断可执行化；167 项测试)
 

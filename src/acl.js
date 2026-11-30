@@ -1,5 +1,5 @@
 /**
- * 持续记忆访问控制与统一数据准入判定层 (Unified ACL & Ingestion Gate, v0.1.56)
+ * 持续记忆访问控制与统一数据准入判定层 (Unified ACL & Ingestion Gate, v0.1.57)
  *
  * 核心设计纪律：
  * 1. 权责解耦：AI 负责提出记忆变更建议，ACL 负责验证变更合法性，状态引擎负责执行状态落盘。
@@ -633,6 +633,17 @@ export function normalizeAndValidateMemory(raw, options = {}) {
 
     if (Array.isArray(raw.consolidated_from)) {
         normalized.consolidated_from = raw.consolidated_from.filter(id => typeof id === 'string' && id.trim()).map(id => id.trim());
+    }
+
+    // supersedes：本条取代了哪些旧条目（正向边，与旧条目的 superseded_by 互为镜像）
+    // 只做形状归一，存在性与越权判定交给 schema / state（它们才看得到记忆库）
+    if (Array.isArray(raw.supersedes)) {
+        const ids = Array.from(new Set(raw.supersedes
+            .filter(v => typeof v === 'string' && v.trim())
+            .map(v => v.trim())));
+        if (ids.length > 0) {
+            normalized.supersedes = ids.slice(0, 3);
+        }
     }
     if (typeof raw.superseded_by === 'string' && raw.superseded_by.trim()) {
         normalized.superseded_by = raw.superseded_by.trim();

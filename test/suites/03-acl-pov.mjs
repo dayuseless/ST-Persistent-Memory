@@ -187,7 +187,7 @@ test('T17: 模型提炼输出中包含非参与者的 known_by / character 时�
     };
     const validated = validateExtractedPayload(payload, [], allowed);
     assert(validated, '校验器应返回合法部分');
-    // v0.1.56 契约变更：授权凭证不可伪造，但"剧情事实"不再整条丢弃
+    // v0.1.57 契约变更：授权凭证不可伪造，但"剧情事实"不再整条丢弃
     assert.strictEqual(validated.new_memories.length, 3, '三条剧情事实均应保留 (越权部分被收窄/降级，而非连坐整条丢弃)');
     // 1) 共享记忆：剔除非参与者知情者，范围只收窄不扩大
     assert.strictEqual(validated.new_memories[0].scope, 'shared');
@@ -1124,7 +1124,7 @@ test('T161: 降级记忆不跨会话外溢 (导出到不同参与者的会话时
         mockContext.characters = [{ name: '路明非' }];
 
         const crossImport = importMemoryData({
-            version: '0.1.56',
+            version: '0.1.57',
             memories: [downgraded]
         }, 'merge');
         assert.strictEqual(crossImport.imported, 0, '降级条目不得跨会话外溢');
@@ -1137,7 +1137,7 @@ test('T161: 降级记忆不跨会话外溢 (导出到不同参与者的会话时
         mockContext.name2 = '龙族';
         mockContext.characters = [{ name: '龙族' }];
         const sameImport = importMemoryData({
-            version: '0.1.56',
+            version: '0.1.57',
             memories: [downgraded]
         }, 'merge');
         assert.strictEqual(sameImport.imported, 1, '同一对当事人之间允许携带');

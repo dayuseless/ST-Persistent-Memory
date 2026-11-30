@@ -1,5 +1,5 @@
 /**
- * 记忆状态管理器 (v0.1.56)
+ * 记忆状态管理器 (v0.1.57)
  * 严格落实 state_revision 状态修订号、L0 三态 PATCH 语义、真正原子回滚事务、统一ACL判定层介入、数据准入流水线、世界书升格溯源、知情集合隔离、世界书解耦、现场状态时光机解耦 (src/scene.js) 与数据迁移/导入导出解耦 (src/migration.js)
  */
 
@@ -594,6 +594,76 @@ function getRecipientsForScope(scope, character, knownBy) {
 /**
  * 保守去重与认知演化保护
  */
+/**
+ * 复活阻断阈值：候选与已退役旧条目的相似度达到它，且候选未声明取代该条时，
+ * 视为"把退役事实换个说法又塞回来"，不得以新的 active 条目入库。
+ */
+const RESURRECT_SIMILARITY = 0.80;
+const RESURRECT_BLOCKING_LIFECYCLES = new Set([
+    MEMORY_LIFECYCLE.SUPERSEDED,
+    MEMORY_LIFECYCLE.REFUTED
+]);
+
+/**
+ * 查找"已退役但仍与候选高度相似"的旧条目 (Dormant Resurrect Candidate)。
+ *
+ * 用途：在落库前挡住"被取代/被证伪的事实被重新提炼成一条全新条目"。
+ * 注意这是纯文本判定，不依赖模型是否标注 supersedes；模型显式声明取代某条时，
+ * 该条会被跳过（正规的换代路径）。
+ *
+ * @param {object} state - 记忆系统状态
+ * @param {{content:string,type:string,scope:string,character?:string,known_by?:Array<string>,supersedes?:Array<string>}} candidate
+ * @returns {object|null} 命中的旧条目（safeClone 前的原对象），没有则 null
+ */
+export function findDormantResurrectCandidate(state, candidate) {
+    if (!state || !candidate || typeof candidate.content !== 'string' || !candidate.content.trim()) return null;
+    const declared = new Set(
+        Array.isArray(candidate.supersedes)
+            ? candidate.supersedes.filter(v => typeof v === 'string' && v.trim()).map(v => v.trim())
+            : []
+    );
+    const scope = candidate.scope;
+    const character = candidate.character || '';
+
+    for (const existing of state.memories || []) {
+        if (!existing || !RESURRECT_BLOCKING_LIFECYCLES.has(existing.lifecycle)) continue;
+        if (declared.has(existing.id)) continue;                 // 正规换代：允许
+        if (existing.type !== candidate.type) continue;           // 类型不同不算同一事实
+        if ((existing.scope || '') !== (scope || '')) continue;   // 跨权限范围不算复活
+        if ((existing.character || '') !== character) continue;
+        if (scope === MEMORY_SCOPE.SHARED && !areSetsEqual(existing.known_by, candidate.known_by || [])) continue;
+
+        const sim = calculateTextSimilarity(existing.content || '', candidate.content);
+        if (sim >= RESURRECT_SIMILARITY) {
+            return { ...existing, _resurrectSimilarity: sim };
+        }
+    }
+    return null;
+}
+
+/**
+ * 建立取代关系的双向指针（内部使用）。
+ *
+ * 输入：状态、新条目 ID、候选声明的旧条目 ID 列表。
+ * 行为：仅当旧条目存在且不等于新条目时，写 old.superseded_by = newId 并把旧条目置为 superseded；
+ *       返回真正建立成功的 ID 列表，供新条目记录 supersedes（保证双向一致）。
+ * 输出：string[] 成功联通的旧条目 ID。
+ */
+function linkSupersedes(s, newId, supersedes) {
+    const linked = [];
+    if (!newId || !Array.isArray(supersedes)) return linked;
+    for (const oldId of supersedes) {
+        if (typeof oldId !== 'string' || !oldId.trim() || oldId === newId) continue;
+        const old = s.memories.find(m => m.id === oldId);
+        if (!old) continue;
+        old.superseded_by = newId;
+        old.lifecycle = MEMORY_LIFECYCLE.SUPERSEDED;
+        old.updated_at = new Date().toISOString();
+        linked.push(oldId);
+    }
+    return linked;
+}
+
 export function addMemory(item, options = {}) {
     if (!item || typeof item !== 'object') return null;
     const s = getState();
@@ -708,8 +778,14 @@ export function addMemory(item, options = {}) {
             existing.updated_at = new Date().toISOString();
 
             markContentDirty();
-            saveCurrentState();
+            // 融合条目同样可以承担"取代"职责：把被声明的旧条目接到这条既有条目上
+            const linkedOnMerge = linkSupersedes(s, existing.id, candidate.supersedes);
+            if (linkedOnMerge.length > 0) {
+                existing.supersedes = Array.from(new Set([...(existing.supersedes || []), ...linkedOnMerge])).slice(0, 3);
+            }
+
             console.log(`[${MODULE_NAME}] [保守融合] 匹配到高度吻合条目，融合触发词: "${existing.content}"`);
+            saveCurrentState();
             return safeClone(existing);
         }
     }
@@ -733,9 +809,16 @@ export function addMemory(item, options = {}) {
         last_woken_floor: Number.isInteger(item.last_woken_floor) ? item.last_woken_floor : undefined,
         // witness 三态透传：显式 true/false 才写，缺失保持 undefined（旧数据与漏标注均按可见处理）
         ...(typeof candidate.witness === 'boolean' ? { witness: candidate.witness } : {}),
+        // supersedes 由落库后的双向链接确认，未联通的 ID 不写入（见下方 linkSupersedes）
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
     };
+
+    // 建立双向取代指针：旧条目 → superseded_by 指向本条，本条 → supersedes 记录成功的旧 ID
+    const linkedOnCreate = linkSupersedes(s, newItem.id, candidate.supersedes);
+    if (linkedOnCreate.length > 0) {
+        newItem.supersedes = linkedOnCreate.slice(0, 3);
+    }
 
     try {
         syncEnsureLocalEmbedding(newItem);

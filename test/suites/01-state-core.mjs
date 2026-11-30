@@ -13,6 +13,7 @@ import { test, testAsync, useSuite } from '../harness.mjs';
 import { default as assert } from 'assert';
 import { MEMORY_LIFECYCLE, MEMORY_SCOPE, MEMORY_STATUS, MEMORY_TYPES, MODULE_NAME } from '../../src/config.js';
 import { triggerAsyncDigest, triggerMemoryConsolidation, validateExtractedPayload } from '../../src/extractor.js';
+import { applyExtractedData } from '../../src/apply.js';
 import { buildAndInjectMemoryPrompt, getLastInjectionSnapshot } from '../../src/injector.js';
 import { getGlobalApi } from '../../src/sdk.js';
 import { addMemory, applyInactivitySleep, batchUpdate, clearStateCache, exportMemoryData, getMemoryLineage, getSceneHistory, getSettings, getState, importMemoryData, loadCurrentState, onStateChange, purgeArchivedMemories, restoreSceneSnapshot, rollbackScene, saveCurrentState, saveSettingsImmediately, setMemoryLifecycle, updateMemory, updateScene, updateSettings } from '../../src/state.js';
@@ -1339,3 +1340,91 @@ test('T153: 注入书签刷新只推进 state_revision，不推进 content_revis
         loadCurrentState();
     }
 }, 153);
+
+test('T169: 显式 supersedes 建双向指针，旧条退役不再注入，新条正常注入', () => {
+    mockContext.chatId = 'chat_t169_supersedes';
+    mockContext.chatMetadata = {};
+    clearStateCache();
+    const state = getState();
+    state.memories = [];
+
+    const oldMem = addMemory({ content: '仓库的钥匙一直由李四保管', type: 'fact', scope: 'world' });
+    assert.ok(oldMem && oldMem.id, '旧条目应正常落库');
+
+    const payload = validateExtractedPayload({
+        new_memories: [{
+            type: 'fact',
+            content: '仓库的钥匙一直由王五保管',
+            scope: 'world',
+            supersedes: [oldMem.id]
+        }]
+    }, state.memories);
+
+    assert.ok(payload && payload.new_memories.length === 1, '声明取代的新条目必须通过 schema');
+    assert.deepStrictEqual(payload.new_memories[0].supersedes, [oldMem.id], 'supersedes 声明应被保留');
+
+    applyExtractedData(payload, 5);
+
+    const newMem = getState().memories.find(m => m.id !== oldMem.id);
+    const oldAfter = getState().memories.find(m => m.id === oldMem.id);
+    assert.ok(newMem, '新条目应入库');
+    assert.strictEqual(oldAfter.lifecycle, MEMORY_LIFECYCLE.SUPERSEDED, '被取代的旧条目必须退役为 superseded');
+    assert.strictEqual(oldAfter.superseded_by, newMem.id, '旧条目 superseded_by 必须指向新条目（镜像指针）');
+    assert.deepStrictEqual(newMem.supersedes, [oldMem.id], '新条目 supersedes 必须记录被联通的旧条目');
+
+    const prompt = buildAndInjectMemoryPrompt();
+    assert.ok(!prompt.includes('仓库的钥匙一直由李四保管'), '已退役旧事实不得再注入');
+    assert.ok(prompt.includes('仓库的钥匙一直由王五保管'), '新事实必须注入');
+
+    state.memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 169);
+
+test('T170: 未声明取代却与已退役条目高度相似 → 复活拦截，不落库', () => {
+    mockContext.chatId = 'chat_t170_resurrect';
+    mockContext.chatMetadata = {};
+    clearStateCache();
+    const state = getState();
+    state.memories = [];
+
+    const oldMem = addMemory({ content: '仓库后门的钥匙一直由李四保管从未外借', type: 'fact', scope: 'world' });
+    setMemoryLifecycle(oldMem.id, MEMORY_LIFECYCLE.SUPERSEDED);
+
+    // 与旧条目相似度 0.82：低于合并阈值 0.86（不会被融合），高于复活阈值 0.80（命中门禁）
+    const rawPayload = {
+        new_memories: [{
+            type: 'fact',
+            content: '仓库后门的钥匙一直由王五保管从未外借',
+            scope: 'world'
+        }]
+    };
+
+    const blocked = validateExtractedPayload(rawPayload, state.memories);
+    assert.ok(blocked, 'payload 本身合法，不应整包被拒');
+    assert.strictEqual(blocked.new_memories.length, 0, '疑似复活的候选必须被拦下');
+    const rej = (blocked.rejections || []).find(r => r.code === 'RESURRECT_BLOCKED');
+    assert.ok(rej, '必须记录 RESURRECT_BLOCKED 诊断');
+    assert.ok(rej.reason.includes('已退役'), '诊断理由应说明与已退役条目相似: ' + rej.reason);
+
+    applyExtractedData(blocked, 6);
+    const activeNow = getState().memories.filter(m => m.lifecycle === MEMORY_LIFECYCLE.ACTIVE);
+    assert.strictEqual(getState().memories.length, 1, '被拦截的候选不得落库');
+    assert.strictEqual(activeNow.length, 0, '库里不应出现新的活跃副本');
+
+    // 正向：同一候选若显式声明取代该条，则放行（正规换代路径）
+    const declared = validateExtractedPayload({
+        new_memories: [{
+            type: 'fact',
+            content: '仓库后门的钥匙一直由王五保管从未外借',
+            scope: 'world',
+            supersedes: [oldMem.id]
+        }]
+    }, getState().memories);
+    assert.strictEqual(declared.new_memories.length, 1, '显式声明取代应豁免复活门禁');
+    assert.strictEqual((declared.rejections || []).filter(r => r.code === 'RESURRECT_BLOCKED').length, 0);
+
+    state.memories = [];
+    clearStateCache();
+    loadCurrentState();
+}, 170);

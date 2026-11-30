@@ -1,5 +1,5 @@
 /**
- * 持续记忆数据模式校验与防线准入网关 (Schema Validation & Defense Gate, v0.1.56)
+ * 持续记忆数据模式校验与防线准入网关 (Schema Validation & Defense Gate, v0.1.57)
  * 职责：
  * 1. 结构完整性校验与拒绝型门禁拦截 (validateExtractedPayload)
  * 2. 宏观长程归并产物 Schema 与 ACL 边界守卫 (validateConsolidatedPayload)
@@ -10,7 +10,7 @@
 import { MODULE_NAME, MEMORY_TYPES, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_SCOPE } from './config.js';
 import { unwrapJsonPayload } from './parser.js';
 import { getContextParticipants, validateMemoryAcl, normalizeAndValidateMemory } from './acl.js';
-import { getSettings, getState } from './state.js';
+import { getSettings, getState, findDormantResurrectCandidate } from './state.js';
 
 function getContext() {
     return window.SillyTavern?.getContext?.() ?? null;
@@ -131,6 +131,7 @@ export function validateExtractedPayload(raw, currentMemories = [], allowedParti
     }
 
     // 2. 校验 new_memories 数组 (统一数据准入判定层 Fail-Closed 核验：非法类型直接丢弃，严禁降级为 fact)
+    const existingIds = new Set(currentMemories.map(m => m.id));
     if (hasMemories) {
         for (const item of target.new_memories) {
             if (!item || typeof item !== 'object') continue;
@@ -157,6 +158,48 @@ export function validateExtractedPayload(raw, currentMemories = [], allowedParti
                 console.warn(`[${MODULE_NAME}] [ACL 降级] ${norm.aclNote}`);
             }
 
+            // 2.1 supersedes 声明校验：ID 必须真实存在、不得自我取代、不得"以宽盖窄"
+            // (world 取代 character/shared = 把受限事实洗成公共知识，直接丢弃该声明)
+            if (Array.isArray(norm.memory.supersedes) && norm.memory.supersedes.length > 0) {
+                const kept = [];
+                for (const sid of norm.memory.supersedes) {
+                    const old = currentMemories.find(m => m.id === sid);
+                    if (!old) {
+                        recordRejection(item, `supersedes 引用了不存在的记忆 ID: ${sid}`, 'SUPERSEDES_INVALID');
+                        continue;
+                    }
+                    const oldScope = old.scope || '';
+                    if (norm.memory.scope === MEMORY_SCOPE.WORLD && oldScope !== MEMORY_SCOPE.WORLD) {
+                        recordRejection(item, `supersedes 试图以 world 取代 ${oldScope} 条目 (${sid})，拒绝该声明`, 'SUPERSEDES_SCOPE_ESCALATION');
+                        continue;
+                    }
+                    kept.push(sid);
+                }
+                if (kept.length > 0) {
+                    norm.memory.supersedes = kept.slice(0, 3);
+                } else {
+                    delete norm.memory.supersedes;
+                }
+            }
+
+            // 2.2 规则 E 复活门禁：与已退役条目高度相似、又未声明取代它 → 不落库，只留诊断
+            // 纯文本判定，不依赖模型标注 supersedes；模型显式声明取代时该条会被豁免
+            const resurrect = findDormantResurrectCandidate(
+                { memories: currentMemories },
+                norm.memory
+            );
+            if (resurrect) {
+                const pct = Math.round((resurrect._resurrectSimilarity || 0) * 100);
+                const oldSnippet = typeof resurrect.content === 'string' ? resurrect.content.slice(0, 20) : '';
+                console.warn(`[${MODULE_NAME}] [复活门禁] 候选与已退役条目 ${resurrect.id} 相似度 ${pct}%，拒绝落库`);
+                recordRejection(
+                    item,
+                    `与已退役记忆(${resurrect.lifecycle})「${oldSnippet}」相似度 ${pct}%，疑似复活旧事实；确属换代请在 supersedes 中声明该 ID`,
+                    'RESURRECT_BLOCKED'
+                );
+                continue;
+            }
+
             validated.new_memories.push(norm.memory);
             if (norm.memory.witness === undefined) {
                 validated.witnessMissing = (validated.witnessMissing || 0) + 1;
@@ -171,8 +214,6 @@ export function validateExtractedPayload(raw, currentMemories = [], allowedParti
     }
 
     // 3. 校验 lifecycle_updates (确认 ID 真实存在于当前记忆库中)
-    const existingIds = new Set(currentMemories.map(m => m.id));
-
     if (Array.isArray(target.lifecycle_updates)) {
         for (const up of target.lifecycle_updates) {
             if (!up || typeof up !== 'object') continue;
@@ -215,10 +256,15 @@ export function formatAdmissionDiagnostics(payload) {
     if (!payload) return '';
     const rej = Array.isArray(payload.rejections) ? payload.rejections.length : 0;
     const dg = Array.isArray(payload.downgrades) ? payload.downgrades.length : 0;
+    // 复活拦截单独计数：它和普通准入拦截的处置不同（是"疑似旧事实复活"，需要用户裁决）
+    const resurrected = Array.isArray(payload.rejections)
+        ? payload.rejections.filter(r => r && r.code === 'RESURRECT_BLOCKED').length
+        : 0;
     if (!rej && !dg) return '';
     const parts = [];
     if (dg) parts.push(`降级 ${dg} 条`);
     if (rej) parts.push(`拦截 ${rej} 条`);
+    if (resurrected) parts.push(`其中复活拦截 ${resurrected} 条`);
     return `（准入: ${parts.join('，')}）`;
 }
 
