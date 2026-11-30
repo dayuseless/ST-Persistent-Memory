@@ -6,7 +6,7 @@
  * 3. 严格校验归并结果 Schema 与 ACL 权限边界，防跨组拼凑、越权提权与幽灵替代
  * 4. 原子批量落盘：将旧细节置为 superseded，入库全新宏观事实
  *
- * @version 0.1.54
+ * @version 0.1.55
  */
 
 import { MODULE_NAME, MEMORY_TYPES, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_SCOPE } from './config.js';
@@ -156,6 +156,7 @@ export async function triggerMemoryConsolidation(force = false) {
                     known_by: item.known_by,
                     trigger_keys: item.trigger_keys,
                     status: MEMORY_STATUS.TRIGGERED,
+                    witness: item.witness,
                     consolidated_from: item.supersedes
                 }, { participants, context: c });
 
@@ -188,6 +189,7 @@ export async function triggerMemoryConsolidation(force = false) {
                     known_by: item.known_by,
                     trigger_keys: item.trigger_keys,
                     status: MEMORY_STATUS.TRIGGERED,
+                    witness: item.witness,
                     floor: currentTurn,
                     last_activated_floor: currentTurn,
                     consolidated_from: [...item.supersedes]

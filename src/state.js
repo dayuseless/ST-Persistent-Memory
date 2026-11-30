@@ -1,5 +1,5 @@
 /**
- * 记忆状态管理器 (v0.1.54)
+ * 记忆状态管理器 (v0.1.55)
  * 严格落实 state_revision 状态修订号、L0 三态 PATCH 语义、真正原子回滚事务、统一ACL判定层介入、数据准入流水线、世界书升格溯源、知情集合隔离、世界书解耦、现场状态时光机解耦 (src/scene.js) 与数据迁移/导入导出解耦 (src/migration.js)
  */
 
@@ -694,6 +694,14 @@ export function addMemory(item, options = {}) {
                 existing.status = MEMORY_STATUS.PINNED;
             }
 
+            // witness 融合遵循保守 AND：任一来源"未亲历"即判未亲历；仅当双方都显式亲历才升级为 true
+            const incomingWitness = typeof candidate.witness === 'boolean' ? candidate.witness : undefined;
+            if (incomingWitness === false || existing.witness === false) {
+                existing.witness = false;
+            } else if (incomingWitness === true && existing.witness === true) {
+                existing.witness = true;
+            }
+
             // 保留条目初始创建楼层，仅刷新最后活跃楼层
             const currentFloor = Number.isInteger(item.floor) ? item.floor : (Number.isInteger(existing.last_activated_floor) ? existing.last_activated_floor : (existing.floor || 0));
             existing.last_activated_floor = currentFloor;
@@ -723,6 +731,8 @@ export function addMemory(item, options = {}) {
         consolidated_from: Array.isArray(item.consolidated_from) ? item.consolidated_from.filter(k => typeof k === 'string' && k.trim()).map(k => k.trim()) : undefined,
         superseded_by: (typeof item.superseded_by === 'string' && item.superseded_by.trim()) ? item.superseded_by.trim() : undefined,
         last_woken_floor: Number.isInteger(item.last_woken_floor) ? item.last_woken_floor : undefined,
+        // witness 三态透传：显式 true/false 才写，缺失保持 undefined（旧数据与漏标注均按可见处理）
+        ...(typeof candidate.witness === 'boolean' ? { witness: candidate.witness } : {}),
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
     };
@@ -781,6 +791,13 @@ export function updateMemory(id, patch) {
         if (VALID_LIFECYCLES.has(patch.lifecycle)) {
             updated.lifecycle = patch.lifecycle;
         }
+    }
+
+    // 用户手动编辑 witness：显式 true/false 才覆盖；传 null 表示清除标注（回到"缺失=可见"）
+    if (patch.witness === true || patch.witness === false) {
+        updated.witness = patch.witness;
+    } else if (patch.witness === null) {
+        delete updated.witness;
     }
 
     if (patch.lorebook_ref !== undefined) {

@@ -1,5 +1,5 @@
 /**
- * 持续记忆访问控制与统一数据准入判定层 (Unified ACL & Ingestion Gate, v0.1.54)
+ * 持续记忆访问控制与统一数据准入判定层 (Unified ACL & Ingestion Gate, v0.1.55)
  *
  * 核心设计纪律：
  * 1. 权责解耦：AI 负责提出记忆变更建议，ACL 负责验证变更合法性，状态引擎负责执行状态落盘。
@@ -53,6 +53,23 @@ function canDowngradeStoryEntity(options) {
 }
 
 const normalizeName = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+
+/**
+ * witness 三态归一：true / false / undefined。
+ * undefined 表示"未标注"——既包括旧版本历史记忆，也包括模型漏输出。
+ * 缺省语义固定为"按可见处理"，保证升级前后注入行为一致，绝不让旧存档因为少一个字段而失忆。
+ */
+export function normalizeWitness(v) {
+    if (v === true || v === false) return v;
+    if (v === 1) return true;
+    if (v === 0) return false;
+    if (typeof v === 'string') {
+        const s = v.trim().toLowerCase();
+        if (s === 'true' || s === '是' || s === 'yes') return true;
+        if (s === 'false' || s === '否' || s === 'no') return false;
+    }
+    return undefined;
+}
 
 const nameLooseMatch = (a, b) => {
     const x = normalizeName(a);
@@ -594,6 +611,12 @@ export function normalizeAndValidateMemory(raw, options = {}) {
     }
     if (Number.isInteger(raw.last_woken_floor)) {
         normalized.last_woken_floor = raw.last_woken_floor;
+    }
+
+    // witness 三态：只有模型显式给出才写入；缺失保持 undefined（旧数据与漏标注都走"可见"默认）
+    const witness = normalizeWitness(raw.witness);
+    if (witness !== undefined) {
+        normalized.witness = witness;
     }
 
     return {

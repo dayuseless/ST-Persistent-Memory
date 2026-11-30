@@ -1,5 +1,5 @@
 /**
- * 注入引擎 (v0.1.54)
+ * 注入引擎 (v0.1.55)
  * 严格落实：
  * 1. P0 统一 ACL 准出端 (Egress) 访问控制与 POV 知情范围路由
  * 2. P1-01 角色级知情范围严格路由 (生成主体 POV 与现场角色集合严格解耦)
@@ -451,6 +451,13 @@ export function buildAndInjectMemoryPrompt(options = {}) {
 
         if (!access.allowed) {
             suppressedCandidates.push({ mem, reason: `权限隔离: ${access.reason || '当前主体无权获知'}`, score: 0 });
+            continue;
+        }
+
+        // 规则 D：主角未亲历/未被告知的条目默认不注入（只留档，UI 可见）
+        // 例外：用户手动置顶 (PINNED) 等于显式接管，强制可见；undefined（旧数据/漏标注）按可见处理
+        if (mem.witness === false && mem.status !== MEMORY_STATUS.PINNED) {
+            suppressedCandidates.push({ mem, reason: '主角未亲历或未被告知 (witness=false)', score: 0 });
             continue;
         }
 

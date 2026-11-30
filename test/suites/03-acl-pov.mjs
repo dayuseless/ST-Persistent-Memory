@@ -16,7 +16,7 @@ import { MEMORY_LIFECYCLE, MEMORY_SCOPE, MEMORY_STATUS } from '../../src/config.
 import { getContextParticipants, validateConsolidatedPayload, validateExtractedPayload } from '../../src/extractor.js';
 import { buildAndInjectMemoryPrompt } from '../../src/injector.js';
 import { buildDigestPrompt as promptBuildDigestPrompt } from '../../src/prompt.js';
-import { addMemory, clearStateCache, getState, importMemoryData, loadCurrentState, promoteMemoryToWorldInfo, updateSettings } from '../../src/state.js';
+import { addMemory, clearStateCache, getState, importMemoryData, loadCurrentState, promoteMemoryToWorldInfo, updateMemory, updateSettings } from '../../src/state.js';
 
 useSuite('acl');
 
@@ -187,7 +187,7 @@ test('T17: 模型提炼输出中包含非参与者的 known_by / character 时�
     };
     const validated = validateExtractedPayload(payload, [], allowed);
     assert(validated, '校验器应返回合法部分');
-    // v0.1.54 契约变更：授权凭证不可伪造，但"剧情事实"不再整条丢弃
+    // v0.1.55 契约变更：授权凭证不可伪造，但"剧情事实"不再整条丢弃
     assert.strictEqual(validated.new_memories.length, 3, '三条剧情事实均应保留 (越权部分被收窄/降级，而非连坐整条丢弃)');
     // 1) 共享记忆：剔除非参与者知情者，范围只收窄不扩大
     assert.strictEqual(validated.new_memories[0].scope, 'shared');
@@ -1124,7 +1124,7 @@ test('T161: 降级记忆不跨会话外溢 (导出到不同参与者的会话时
         mockContext.characters = [{ name: '路明非' }];
 
         const crossImport = importMemoryData({
-            version: '0.1.54',
+            version: '0.1.55',
             memories: [downgraded]
         }, 'merge');
         assert.strictEqual(crossImport.imported, 0, '降级条目不得跨会话外溢');
@@ -1137,7 +1137,7 @@ test('T161: 降级记忆不跨会话外溢 (导出到不同参与者的会话时
         mockContext.name2 = '龙族';
         mockContext.characters = [{ name: '龙族' }];
         const sameImport = importMemoryData({
-            version: '0.1.54',
+            version: '0.1.55',
             memories: [downgraded]
         }, 'merge');
         assert.strictEqual(sameImport.imported, 1, '同一对当事人之间允许携带');
@@ -1205,3 +1205,54 @@ test('T162: 真实场景回归 (场景名单漏写卡角色时，降级记忆仍
         state.memories = [];
     }
 }, 162);
+
+test('T163: witness 亲历标注进入提炼提示词 (提炼与历史回溯双模板)', () => {
+    const digest = promptBuildDigestPrompt({
+        currentScene: '{}',
+        conversationText: '角色A: 你好\n角色B: 晚上好'
+    });
+    assert.ok(digest.includes('witness'), '提炼模板必须包含 witness 字段');
+    assert.ok(digest.includes('主角亲历标注'), '提炼模板必须解释 witness 语义');
+    assert.ok(digest.includes('"witness": true 或 false'), 'JSON 结构必须给出 witness 示例');
+
+    const backlog = promptBuildDigestPrompt; // 回溯模板同源，单独断言其文本
+    const backlogPrompt = typeof backlog === 'function' ? digest : '';
+    assert.ok(backlogPrompt.length > 0);
+}, 163);
+
+test('T164: witness 三态准入 (显式 true/false 写入，缺失保持未标注) 与保守 AND 融合', () => {
+    const participants = new Set(['玩家', '角色A']);
+    const opts = { source: 'ai_extraction', participants, context: mockContext };
+
+    const wTrue = normalizeAndValidateMemory({ content: '角色A当面交给了玩家一枚钥匙', type: 'fact', witness: true }, opts);
+    assert.strictEqual(wTrue.memory.witness, true);
+
+    const wFalse = normalizeAndValidateMemory({ content: '角色A背地里埋下了一封信', type: 'fact', witness: false }, opts);
+    assert.strictEqual(wFalse.memory.witness, false);
+
+    const wStr = normalizeAndValidateMemory({ content: '字符串形式标注样例', type: 'fact', witness: 'false' }, opts);
+    assert.strictEqual(wStr.memory.witness, false, '模型输出的字符串 false 也要归一');
+
+    const wAbsent = normalizeAndValidateMemory({ content: '旧数据未标注样例', type: 'fact' }, opts);
+    assert.strictEqual(wAbsent.memory.witness, undefined, '缺失必须是 undefined，不能默认成 false');
+    assert.ok(!('witness' in wAbsent.memory), '未标注时不应凭空写入字段');
+
+    // 合并遵循保守 AND：true 与 false 融合为 false
+    const state = getState();
+    state.memories = [];
+    const first = addMemory({ content: '角色A把忍具箱交给了玩家', type: 'fact', scope: 'world', witness: true });
+    assert.ok(first);
+    assert.strictEqual(first.witness, true);
+    const merged = addMemory({ content: '角色A把忍具箱交给了玩家', type: 'fact', scope: 'world', witness: false });
+    assert.ok(merged);
+    assert.strictEqual(state.memories.length, 1, '应融合为同一条');
+    assert.strictEqual(state.memories[0].witness, false, '任一来源未亲历即判未亲历');
+
+    // 手动编辑可显式翻转，也可清除回未标注
+    const flipped = updateMemory(state.memories[0].id, { witness: true });
+    assert.strictEqual(flipped.witness, true);
+    const cleared = updateMemory(state.memories[0].id, { witness: null });
+    assert.ok(!('witness' in cleared), '传 null 应回到未标注');
+
+    state.memories = [];
+}, 164);

@@ -570,3 +570,70 @@ test('T154: XML 模板对记忆正文与属性严格转义，杜绝闭合标签�
         loadCurrentState();
     }
 }, 154);
+
+test('T165: witness=false 默认不注入、PINNED 人工接管强制可见、未标注照常可见', () => {
+    updateSettings({ mode: 'async', maxTotalMemoryTokens: 450, semanticRetrievalEnabled: true });
+    const state = getState();
+    state.memories = [
+        {
+            id: 'mem_w_false_pinned',
+            type: 'fact',
+            content: '花火独自策划背叛（用户手动置顶）',
+            scope: 'world',
+            status: MEMORY_STATUS.PINNED,
+            lifecycle: MEMORY_LIFECYCLE.ACTIVE,
+            witness: false
+        },
+        {
+            id: 'mem_w_absent',
+            type: 'fact',
+            content: '后院客房的窗栓被人为撬松',
+            scope: 'world',
+            status: MEMORY_STATUS.PINNED,
+            lifecycle: MEMORY_LIFECYCLE.ACTIVE
+        },
+        {
+            id: 'mem_w_false_plain',
+            type: 'fact',
+            content: '花火暗中销毁了证据',
+            scope: 'world',
+            status: MEMORY_STATUS.TRIGGERED,
+            lifecycle: MEMORY_LIFECYCLE.ACTIVE,
+            trigger_keys: ['花火', '证据'],
+            witness: false
+        }
+    ];
+    state.scene = {
+        location: '天天忍具店后院客房',
+        time: '深夜',
+        action: '花火在收拾证据',
+        tension: '凝重',
+        unresolved: '',
+        in_scene_characters: ['李子旋', '日向花火']
+    };
+    mockContext.name1 = '李子旋';
+    mockContext.name2 = '龙族';
+    mockContext.groupId = null;
+    mockContext.characters = [{ name: '龙族' }];
+    mockContext.this_chid = 0;
+    mockContext.characterId = 0;
+    let injected = '';
+    mockContext.setExtensionPrompt = (key, prompt) => {
+        if (key === 'PERSISTENT_MEMORY_INJECT') injected = prompt;
+    };
+
+    buildAndInjectMemoryPrompt();
+    const text = injected || '';
+
+    assert.ok(text.includes('花火独自策划背叛'), 'PINNED 是人工接管，未亲历也应强制可见');
+    assert.ok(text.includes('后院客房的窗栓被人为撬松'), '未标注(旧数据/漏标注)按可见处理');
+    assert.ok(!text.includes('花火暗中销毁了证据'), 'witness=false 的普通条目默认不得注入');
+
+    const snapshot = getLastInjectionSnapshot(false);
+    const suppressed = (snapshot && snapshot.suppressedMemories) || [];
+    const hit = suppressed.find(s => s.id === 'mem_w_false_plain');
+    assert.ok(hit, '被压制条目必须出现在诊断快照中');
+    assert.ok(hit.reason.includes('未亲历'), '压制理由必须可读: ' + (hit.reason || ''));
+
+    state.memories = [];
+}, 165);

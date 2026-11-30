@@ -1,5 +1,5 @@
 /**
- * 持续记忆数据模式校验与防线准入网关 (Schema Validation & Defense Gate, v0.1.54)
+ * 持续记忆数据模式校验与防线准入网关 (Schema Validation & Defense Gate, v0.1.55)
  * 职责：
  * 1. 结构完整性校验与拒绝型门禁拦截 (validateExtractedPayload)
  * 2. 宏观长程归并产物 Schema 与 ACL 边界守卫 (validateConsolidatedPayload)
@@ -158,9 +158,15 @@ export function validateExtractedPayload(raw, currentMemories = [], allowedParti
             }
 
             validated.new_memories.push(norm.memory);
+            if (norm.memory.witness === undefined) {
+                validated.witnessMissing = (validated.witnessMissing || 0) + 1;
+            }
 
             // 单次提炼吸收上限根据预算动态弹性扩展 (5~15条)
             if (validated.new_memories.length >= maxNewMemoriesAllowed) break;
+        }
+        if (validated.witnessMissing) {
+            console.warn(`[${MODULE_NAME}] [Schema 诊断] ${validated.witnessMissing} 条记忆未标注 witness，按"可见"处理（建议核查提示词遵循率）`);
         }
     }
 
@@ -320,6 +326,11 @@ export function validateConsolidatedPayload(raw, currentMemories = [], allowedPa
             continue;
         }
 
+        // 归并继承 witness：任一源"未亲历"即为未亲历（保守 AND）；全部显式亲历才为 true
+        const witnessAggregate = sourceMems.some(m => m.witness === false)
+            ? false
+            : (sourceMems.every(m => m.witness === true) ? true : undefined);
+
         validConsolidated.push({
             content,
             type,
@@ -327,6 +338,7 @@ export function validateConsolidatedPayload(raw, currentMemories = [], allowedPa
             character: targetChar,
             known_by: targetKnown,
             trigger_keys: sanitizeTriggerKeys(item.trigger_keys),
+            ...(witnessAggregate === undefined ? {} : { witness: witnessAggregate }),
             supersedes: supersedes
         });
     }

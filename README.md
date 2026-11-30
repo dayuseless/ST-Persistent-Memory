@@ -1,6 +1,6 @@
 # SillyTavern 持续记忆插件 (ST-Persistent-Memory)
 
-[![Version](https://img.shields.io/badge/version-v0.1.54-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
+[![Version](https://img.shields.io/badge/version-v0.1.55-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.12.0+-purple.svg)](https://github.com/SillyTavern/SillyTavern)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -119,7 +119,7 @@
 
 ### 方式二：手动离线包安装
 
-1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.54.zip`。
+1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.55.zip`。
 2. 解压到 SillyTavern 的扩展目录中：
    ```text
    SillyTavern/public/scripts/extensions/third-party/ST-Persistent-Memory/
@@ -255,6 +255,16 @@ node test/test-matrix.mjs
 ---
 
 ## 📝 版本历史
+
+### v0.1.55 (新增 `witness` 主角亲历三态字段：记忆准入判定从"谁在场"收紧到"主角是否知道"；165 项测试)
+
+- **新增 `witness` 字段（三态：true / false / 缺失）**：描述"主角是否亲历、目睹、或经由他人告知"该条内容。它与 `scope`/`known_by` 相互独立——权限层管"谁有权知道"，`witness` 管"这一轮叙事里主角是否已经知道"。
+  - `witness: false` 的条目默认不进入注入（只留档，UI 可见），避免"主角没亲历的私密事变成公共知识"或角色对主角"开天眼"式得知未被叙述的情节。
+  - 缺失（`undefined`）一律按"可见"处理：旧数据与模型漏标注都不会导致记忆凭空消失，升级前后行为一致。
+  - 用户手动置顶（`PINNED`）视为人工接管，`witness: false` 也强制可见。
+- **兼容旧字段的方式**：字段是白名单传递，`normalizeAndValidateMemory` 仅在模型明确给出时才写入；归并与融合采取保守 AND（任一来源为 false 即 false，双方都 true 才 true）；手动编辑可显式翻转，传 `null` 清除回未标注。
+- **提示词**：提炼与历史回溯两套模板均新增 `witness` 输出要求，并在 JSON 结构中给出字段示例；「未标注条数」进入 Schema 诊断日志（`validated.witnessMissing`），便于观察模型遵循率。
+- **测试**：新增 T163（模板含 witness 规则与字段）、T164（三态准入 + 融合保守 AND + 手动翻转/清除）、T165（`witness:false` 抑制注入、PINNED 覆盖、缺失可见，且压制原因进入快照诊断）；共 165/165。
 
 ### v0.1.54 (降级落点改为"本局当事人共享"、单聊当事人天然在场；162 项测试)
 

@@ -1,5 +1,5 @@
 /**
- * 持续记忆提示词模板与元指令编排模块 (Prompt Templates & Meta-Instructions, v0.1.54)
+ * 持续记忆提示词模板与元指令编排模块 (Prompt Templates & Meta-Instructions, v0.1.55)
  * 职责：
  * 1. 异步提炼提示词模板组装 (buildDigestPrompt)
  * 2. 历史全量回溯分批提炼提示词组装 (buildBacklogDigestPrompt)
@@ -80,6 +80,10 @@ export function buildDigestPrompt({
    - 输出必须是严格合法的标准 JSON，不得有末尾多余逗号。
    - content、action 等字符串内部如果出现角色台词或对话引用，务必使用中文全角引号（“...”）或反斜杠转义（\"），严禁输出未转义的双引号破坏 JSON 语法结构。
 10. 【推理与思考模型指引 (DeepSeek-R1 / QwQ 等)】：若为具备思维链能力的推理模型，请保持内部思考高度紧凑，最终务必严格输出标准 JSON 对象，禁止在 JSON 外输出任何多余闲聊。
+11. 【主角亲历标注 (witness)】：new_memories 中每一条都必须显式给出 witness（true / false），严禁省略：
+   - true：该事实在对话正文中被明确呈现为主角亲历——在场目睹、亲身参与、或被人直接告知。
+   - false：该事实发生在主角视野之外——某角色单独的心理活动、背地里的私下行动、主角不在场的对话，且事后无人告知。
+   - witness 只描述"主角是否亲历或被告知"，与 scope / known_by 的权限语义相互独立：不要用 witness 代替 scope，也不要用 scope 代替 witness。
 
 【已有现场状态】：
 ${currentScene}
@@ -112,6 +116,7 @@ ${UNTRUSTED_TRACE_FOOTER}
       "character": "关联角色名或留空",
       "scope": "character 或 shared 或 world",
       "known_by": ["知情角色A", "知情角色B"],
+      "witness": true 或 false,
       "lorebook_ref": { "entry_uid": 1, "entry_name": "条目名称", "book": "世界书名称" },
       "status": "triggered"
     }
@@ -152,7 +157,8 @@ export function buildBacklogDigestPrompt({
 3. 【生命周期精准流转】：发现此前已履约、迭代或被证伪的记忆，在 lifecycle_updates 中流转为 completed / superseded / refuted。
 4. 【知情范围隔离】：明确区分 character 私知、shared 共享 (列全 known_by) 与 world 公共。
 5. 【世界书动态关联】：若推进或改变了已知世界书条目设定，添加 lorebook_ref。
-6. 【严格标准 JSON 与双引号防破坏】：输出必须是严格合法的标准 JSON，不得有末尾多余逗号。content、action 等字符串内部如果出现角色台词或对话引用，务必使用中文全角引号（“...”）或反斜杠转义（\"），严禁输出未转义的双引号破坏 JSON 语法结构。
+6. 【主角亲历标注 (witness)】：每条记忆必须显式标注 witness（true / false）。true = 对话正文明确呈现为主角在场的亲历/目睹/被告知；false = 发生在主角视野之外（他人单独的心理活动、背地行动、主角不在场且事后无人告知）。witness 与 scope/known_by 相互独立，不可互相替代。
+7. 【严格标准 JSON 与双引号防破坏】：输出必须是严格合法的标准 JSON，不得有末尾多余逗号。content、action 等字符串内部如果出现角色台词或对话引用，务必使用中文全角引号（“...”）或反斜杠转义（\"），严禁输出未转义的双引号破坏 JSON 语法结构。
 
 【上一阶段现场状态】：
 ${currentScene}
@@ -183,6 +189,7 @@ ${UNTRUSTED_TRACE_FOOTER}
       "character": "关联角色名或留空",
       "scope": "character 或 shared 或 world",
       "known_by": ["知情角色A", "知情角色B"],
+      "witness": true 或 false,
       "lorebook_ref": null,
       "status": "triggered"
     }
