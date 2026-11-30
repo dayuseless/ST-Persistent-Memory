@@ -200,7 +200,7 @@ export async function triggerBacklogDigest(options = {}) {
 
             // 获取当前最新状态（前一批次累积演化后的现场与记忆）
             const curState = getState();
-            const batchStartRevision = curState.state_revision || 0;
+            const batchStartRevision = curState.content_revision || 0;
             const currentScene = JSON.stringify(curState.scene, null, 2);
 
             // P2-02 修复：历史批次提炼时，严禁直接使用当下的现场在场名单 (会导致历史批次发言者记忆被当下名单完全过滤)
@@ -211,8 +211,11 @@ export async function triggerBacklogDigest(options = {}) {
             if (isLatestBatch) {
                 historicalSceneParticipants = curState.scene?.in_scene_characters;
             } else if (Array.isArray(curState.scene_history) && curState.scene_history.length > 0) {
+                // 快照 floor 记录的是当时真实对话轮次，需换算成同一量纲再比较，
+                // 严禁拿轮次直接与消息数组下标 batch.end 比大小（单位不一致会选错历史现场）
+                const batchEndTurn = getChatTurnCount(chat.slice(0, Math.min(batch.end, chat.length)));
                 const matchingSnapshots = curState.scene_history
-                    .filter(h => h && h.floor <= batch.end && h.scene && Array.isArray(h.scene.in_scene_characters));
+                    .filter(h => h && h.floor <= batchEndTurn && h.scene && Array.isArray(h.scene.in_scene_characters));
                 if (matchingSnapshots.length > 0) {
                     const latestMatch = matchingSnapshots[matchingSnapshots.length - 1];
                     historicalSceneParticipants = latestMatch.scene.in_scene_characters;
@@ -285,10 +288,10 @@ export async function triggerBacklogDigest(options = {}) {
                 return { success: false, aborted: true, batchesProcessed, totalMemories: getState().memories.length, reason: '切换会话安全中断' };
             }
 
-            // P1 状态修订号一致性保护：检测等待模型期间是否有并发的人工编辑或状态变更
+            // P1 内容修订号一致性保护：检测等待模型期间是否有并发的人工编辑或内容变更（注入书签类写入不计入）
             const latestState = getState();
-            if ((latestState.state_revision || 0) !== batchStartRevision) {
-                console.warn(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1} 请求期间检测到状态发生编辑/变更 (rev.${batchStartRevision} -> rev.${latestState.state_revision})，为防数据冲突跳过本批提交`);
+            if ((latestState.content_revision || 0) !== batchStartRevision) {
+                console.warn(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1} 请求期间检测到记忆/场景内容被编辑 (rev.${batchStartRevision} -> rev.${latestState.content_revision})，为防数据冲突跳过本批提交`);
                 continue;
             }
 

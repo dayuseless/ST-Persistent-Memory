@@ -148,7 +148,8 @@ export const DEFAULT_SETTINGS = {
 
 export const DEFAULT_STATE = {
     version: 3,
-    state_revision: 0,        // 状态修订计数器 (每次手改或落盘递增，用于并发一致性核验)
+    state_revision: 0,        // 状态修订计数器 (每次落盘递增，供容灾自愈与落盘频次核验使用)
+    content_revision: 0,      // 内容修订计数器 (仅在记忆/场景真实增删改时递增，供在途提炼做并发一致性核验)
     scene: {
         scene_id: 'scene_init',   // 场景唯一标识
         location: '',             // 场景/地点

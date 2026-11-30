@@ -366,8 +366,13 @@ export function normalizeAndValidateMemory(raw, options = {}) {
         } else if (options.source === 'backup_import') {
             // P1-01: 备份导入缺少知情范围与角色字段时，遵循保守封闭原则默认归属于当前角色私有，绝不擅自提权至 world
             rawScope = MEMORY_SCOPE.CHARACTER;
-        } else {
+        } else if (options.source === 'manual_user' || options.source === 'add_memory') {
+            // 用户手动录入：默认视为该会话内的公共常识
             rawScope = MEMORY_SCOPE.WORLD;
+        } else {
+            // Fail-Closed：模型提炼 / 历史回溯 / 长程归并缺省 scope 时，一律收敛为当前角色私知，
+            // 严禁因字段漏写把私密内容静默提升为 world 公共记忆
+            rawScope = MEMORY_SCOPE.CHARACTER;
         }
     }
     if (!VALID_SCOPES.has(rawScope)) {

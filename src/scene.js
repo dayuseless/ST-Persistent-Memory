@@ -16,7 +16,7 @@
  * 4. 场景标识生命周期：地点发生实质跃迁或显式指定时自动触发 scene_id 变更更迭。
  */
 
-import { getState, saveCurrentState } from './state.js';
+import { getState, saveCurrentState, markContentDirty } from './state.js';
 
 const safeClone = (o) => (o == null ? o : (typeof structuredClone === 'function' ? structuredClone(o) : JSON.parse(JSON.stringify(o))));
 
@@ -82,6 +82,7 @@ export function rollbackScene() {
         updated_at: new Date().toISOString()
     };
 
+    markContentDirty();
     saveCurrentState();
     return { success: true, scene: safeClone(s.scene), restoredFrom: safeClone(previous) };
 }
@@ -110,6 +111,7 @@ export function restoreSceneSnapshot(index) {
         updated_at: new Date().toISOString()
     };
 
+    markContentDirty();
     saveCurrentState();
     return { success: true, scene: safeClone(s.scene), restoredFrom: safeClone(target) };
 }
@@ -191,6 +193,7 @@ export function updateScene(scenePatch, reason = '手动修改') {
         updated_at: new Date().toISOString()
     };
 
+    markContentDirty();
     saveCurrentState();
 }
 

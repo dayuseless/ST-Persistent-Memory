@@ -50,7 +50,6 @@ export function cosineSimilarity(vecA, vecB) {
     if (!Array.isArray(vecA) || !Array.isArray(vecB)) return 0;
     // 严格维度校验：严禁异构维度对比 (防止截断导致不同模型向量被错误比较)
     if (vecA.length !== vecB.length || vecA.length === 0) return 0;
-
     const len = vecA.length;
     let dot = 0;
     let normA = 0;
@@ -531,11 +530,11 @@ export function calculateHybridMemoryScore(mem, queryContext, settings = {}) {
     // 2. 向量语义打分 (Dense Semantic Cosine Similarity)
     // ─────────────────────────────────────────────
     let semanticScore = 0;
-    if (Array.isArray(mem.embedding) && mem.embedding.length > 0) {
+    if (Array.isArray(mem.embedding) && mem.embedding.length === queryVector.length) {
         semanticScore = cosineSimilarity(queryVector, mem.embedding);
     } else {
-        // 实时回退生成本地向量
-        const localVec = generateLocalEmbedding(getMemoryEmbeddingText(mem));
+        // 维度不一致 (外部 API 向量) 或缺失向量：实时回退到本地向量空间
+        const localVec = getLocalFallbackVector(mem);
         semanticScore = cosineSimilarity(queryVector, localVec);
     }
 
@@ -709,6 +708,27 @@ export function calculateRawLexicalScore(mem, queryContext, settings = {}) {
 }
 
 /**
+ * 本地向量回退通道 (Local Fallback Vector)
+ *
+ * 当记忆向量来自外部 Embedding API (如 1536 维) 时，同步检索路径无法在线请求查询向量，
+ * 其维度与 256 维本地查询向量不一致，余弦校验会直接返回 0，导致语义通道整体失效。
+ * 此处按内容哈希缓存本地 256 维向量，命中维度不一致时回退到本地语义空间，
+ * 保证检索至少在同一向量空间内工作（精度让位于可用性）。
+ */
+const LOCAL_FALLBACK_CACHE = new Map();
+
+export function getLocalFallbackVector(mem) {
+    const text = getMemoryEmbeddingText(mem);
+    const key = `${mem?.id || ''}:${hashString(text)}`;
+    const cached = LOCAL_FALLBACK_CACHE.get(key);
+    if (cached) return cached;
+    const vec = generateLocalEmbedding(text);
+    if (LOCAL_FALLBACK_CACHE.size >= 512) LOCAL_FALLBACK_CACHE.clear();
+    LOCAL_FALLBACK_CACHE.set(key, vec);
+    return vec;
+}
+
+/**
  * 计算记忆条目相对于现场查询向量的稠密语义相似度得分
  * 
  * @param {object} mem 记忆对象
@@ -720,10 +740,11 @@ export function calculateRawSemanticScore(mem, queryContext) {
     const queryVector = queryContext?.queryVector;
     if (!queryVector || !Array.isArray(queryVector)) return 0;
 
-    if (Array.isArray(mem.embedding) && mem.embedding.length > 0) {
+    if (Array.isArray(mem.embedding) && mem.embedding.length === queryVector.length) {
         return Number(cosineSimilarity(queryVector, mem.embedding).toFixed(4));
     }
-    const localVec = generateLocalEmbedding(getMemoryEmbeddingText(mem));
+    // 维度不一致 (外部 API 向量) 或缺失向量：回退到同维度的本地向量空间
+    const localVec = getLocalFallbackVector(mem);
     return Number(cosineSimilarity(queryVector, localVec).toFixed(4));
 }
 

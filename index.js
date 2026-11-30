@@ -4,7 +4,7 @@
  */
 
 import { MODULE_NAME, EXTENSION_VERSION } from './src/config.js';
-import { loadCurrentState, getSettings, onStateChange } from './src/state.js';
+import { loadCurrentState, getSettings, getState, onStateChange } from './src/state.js';
 import { buildAndInjectMemoryPrompt } from './src/injector.js';
 import { extractAndApplySyncTag } from './src/apply.js';
 import { triggerAsyncDigest } from './src/extractor.js';
@@ -274,10 +274,10 @@ async function init() {
 
     console.log(`[${MODULE_NAME}] 持续记忆系统 (v${EXTENSION_VERSION}) 初始化就绪`);
 
-    // 暴露全局调试接口 (严格输出只读深拷贝快照，杜绝外部原位篡改 stateCache)
+    // 暴露全局调试接口 (读取走纯内存快照，严禁以重新加载元数据冒充只读，避免覆盖内存态与重跑自愈)
     window.__persistentMemory = {
-        getState: () => (typeof structuredClone === 'function' ? structuredClone(loadCurrentState()) : JSON.parse(JSON.stringify(loadCurrentState()))),
-        getStateSnapshot: () => (typeof structuredClone === 'function' ? structuredClone(loadCurrentState()) : JSON.parse(JSON.stringify(loadCurrentState()))),
+        getState: () => (typeof structuredClone === 'function' ? structuredClone(getState()) : JSON.parse(JSON.stringify(getState()))),
+        getStateSnapshot: () => (typeof structuredClone === 'function' ? structuredClone(getState()) : JSON.parse(JSON.stringify(getState()))),
         injectNow: () => buildAndInjectMemoryPrompt(),
         digestNow: () => triggerAsyncDigest(true)
     };

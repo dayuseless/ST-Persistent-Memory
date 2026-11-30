@@ -147,7 +147,7 @@ export async function triggerAsyncDigest(force = false) {
 
     // 捕获任务启动时的状态修订号快照与轮次 (P2: 统一使用真实对话轮次)
     const state = getState();
-    const startRevision = state.state_revision || 0;
+    const startContentRevision = state.content_revision || 0;
     const currentTurn = getChatTurnCount(chat);
 
     // 针对同一 ChatID 防止并发重入
@@ -188,7 +188,7 @@ export async function triggerAsyncDigest(force = false) {
 
     activeChatDigests.add(startChatId);
     setBubbleState('digesting');
-    console.log(`[${MODULE_NAME}] [Async] 启动提炼任务 (会话: ${startChatId}, 修订版本: rev.${startRevision}, 轮次: 第 ${currentTurn} 轮)...`);
+    console.log(`[${MODULE_NAME}] [Async] 启动提炼任务 (会话: ${startChatId}, 内容版本: rev.${startContentRevision}, 轮次: 第 ${currentTurn} 轮)...`);
 
     let currentState = state;
     try {
@@ -276,7 +276,7 @@ export async function triggerAsyncDigest(force = false) {
         }
 
         // ══════════════════════════════════════════════════════════════════════
-        // ★ P0-1 核心安全屏障：会话身份 + state_revision 双重版本一致性核验！
+        // ★ P0-1 核心安全屏障：会话身份 + content_revision 双重版本一致性核验！
         // ══════════════════════════════════════════════════════════════════════
         const finishChatId = getChatIdentifier(c);
         if (finishChatId !== startChatId) {
@@ -285,9 +285,9 @@ export async function triggerAsyncDigest(force = false) {
         }
 
         currentState = getState();
-        if ((currentState.state_revision || 0) !== startRevision) {
-            console.warn(`[${MODULE_NAME}] [状态版本冲突拦截] 在提炼期间，会话状态已被修改 (启动版本: rev.${startRevision} -> 当前版本: rev.${currentState.state_revision})。已丢弃旧提炼结果，保护用户最新手改与状态一致性！`);
-            return { success: false, error: '提炼期间状态被编辑，为防冲突已放弃提交' };
+        if ((currentState.content_revision || 0) !== startContentRevision) {
+            console.warn(`[${MODULE_NAME}] [内容版本冲突拦截] 在提炼期间，记忆或场景内容已被增删改 (启动版本: rev.${startContentRevision} -> 当前版本: rev.${currentState.content_revision})。已丢弃旧提炼结果，保护用户最新手改与内容一致性！`);
+            return { success: false, error: '提炼期间内容被编辑，为防冲突已放弃提交' };
         }
 
         const participants = getContextParticipants(c, currentState);
@@ -308,6 +308,7 @@ export async function triggerAsyncDigest(force = false) {
         if (isQuietDigestPayload(rawPayload)) {
             const quietSummary = unwrapJsonPayload(rawPayload)?.summary || '情境平稳，本轮对话无关键新记忆沉淀';
             batchUpdate(() => {
+                currentState.turn_count = currentTurn;
                 currentState.last_digest_floor = currentTurn;
                 currentState.last_digest_time = new Date().toLocaleTimeString();
                 currentState.last_digest_summary = quietSummary;
@@ -330,6 +331,7 @@ export async function triggerAsyncDigest(force = false) {
         if (payload) {
             batchUpdate(() => {
                 const summary = applyExtractedData(payload, currentTurn);
+                currentState.turn_count = currentTurn;
                 currentState.last_digest_floor = currentTurn;
                 currentState.last_digest_time = new Date().toLocaleTimeString();
                 currentState.last_digest_summary = summary;

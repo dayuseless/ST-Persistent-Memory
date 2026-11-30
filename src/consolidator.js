@@ -85,7 +85,7 @@ export async function triggerMemoryConsolidation(force = false) {
     if (!startChatId) return { success: false, reason: '无法获取有效会话标识' };
 
     const state = getState();
-    const startRevision = state.state_revision || 0;
+    const startRevision = state.content_revision || 0;
     const candidateGroups = buildConsolidationCandidateGroups(state.memories);
     const totalCandidates = candidateGroups.reduce((acc, g) => acc + g.items.length, 0);
 
@@ -125,10 +125,10 @@ export async function triggerMemoryConsolidation(force = false) {
         }
 
         const latestState = getState();
-        // P1 状态修订号一致性保护 (并发编辑冲突防线)
-        if ((latestState.state_revision || 0) !== startRevision) {
-            console.warn(`[${MODULE_NAME}] [Consolidate] 归并请求期间检测到状态发生编辑/变更 (rev.${startRevision} -> rev.${latestState.state_revision})，为防冲突安全丢弃本次归并`);
-            return { success: false, reason: '状态在归并期间发生并发编辑，已安全丢弃' };
+        // P1 内容修订号一致性保护 (并发编辑冲突防线；注入书签类写入不计入)
+        if ((latestState.content_revision || 0) !== startRevision) {
+            console.warn(`[${MODULE_NAME}] [Consolidate] 归并请求期间检测到记忆/场景内容被编辑 (rev.${startRevision} -> rev.${latestState.content_revision})，为防冲突安全丢弃本次归并`);
+            return { success: false, reason: '内容在归并期间发生并发编辑，已安全丢弃' };
         }
 
         const raw = cleanAndParseJson(response);

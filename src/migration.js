@@ -139,6 +139,9 @@ export function migrateLegacyState(stored, defaultState, context = null) {
     return {
         version: 3,
         state_revision: Number(stored.state_revision) || 0,
+        content_revision: Number.isInteger(stored.content_revision)
+            ? stored.content_revision
+            : (stored.content_revision === undefined ? Number(stored.state_revision) || 0 : 0),
         scene: normalizeSceneState(stored.scene),
         scene_history: normalizeSceneHistory(stored.scene_history),
         memories: migratedMemories,

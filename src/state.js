@@ -57,6 +57,13 @@ const stateCacheMap = new Map();
 let currentLoadedChatId = null;
 const stateChangeListeners = new Set();
 let isBatchUpdating = false;
+// 内容脏标记：只有记忆/场景内容被真实增删改时才置位，用于独立推进 content_revision，
+// 避免注入书签、唤醒楼层、自动沉睡等纯检索态写入冲掉在途的提炼结果。
+let contentDirty = false;
+
+export function markContentDirty() {
+    contentDirty = true;
+}
 
 const safeClone = (o) => (o == null ? o : (typeof structuredClone === 'function' ? structuredClone(o) : JSON.parse(JSON.stringify(o))));
 
@@ -99,8 +106,14 @@ function persistCurrentStateInternal() {
     const metadata = c?.chatMetadata ?? c?.chat_metadata;
     if (!stateCache) return false;
 
-    // 每次实际落盘增加修订版本号。
+    // 每次实际落盘增加修订版本号 (容灾自愈与落盘频次核验使用)。
+    const prevContentDirty = contentDirty;
     stateCache.state_revision = (stateCache.state_revision || 0) + 1;
+    // 内容修订号 (content_revision) 仅在内容真实变更时递增；检索书签类写入不参与并发一致性核验。
+    if (contentDirty) {
+        stateCache.content_revision = (stateCache.content_revision || 0) + 1;
+        contentDirty = false;
+    }
 
     let hostSuccess = false;
     let localSuccess = false;
@@ -151,10 +164,20 @@ function persistCurrentStateInternal() {
             }
         }
         const detail = failureErrors.length > 0 ? ` (${failureErrors.join('; ')})` : '';
+        // 落盘彻底失败时回滚脏标记，交由 batchUpdate 的完整回滚统一复位
+        contentDirty = prevContentDirty;
         throw new Error(`[${MODULE_NAME}] 持久化存储彻底失败: 宿主元数据与本地存储均无法写入${detail}`);
     }
 
     stateCacheMap.set(chatId, stateCache);
+    // 会话缓存上限：仅保留最近 8 个会话的完整快照，防止长线切换导致内存持续膨胀
+    if (stateCacheMap.size > 8) {
+        for (const key of stateCacheMap.keys()) {
+            if (stateCacheMap.size <= 8) break;
+            if (key === chatId) continue;
+            stateCacheMap.delete(key);
+        }
+    }
     currentLoadedChatId = chatId;
 
     notifyChange();
@@ -619,7 +642,10 @@ export function addMemory(item, options = {}) {
     }
 
     const newKeys = Array.isArray(item.trigger_keys)
-        ? item.trigger_keys.filter(k => typeof k === 'string').map(k => k.trim()).filter(Boolean)
+        ? Array.from(new Set(item.trigger_keys
+            .filter(k => typeof k === 'string' && k.trim())
+            .map(k => k.trim().slice(0, 30)))
+          ).slice(0, 12)
         : [];
 
     const itemHasNegation = hasNegationWord(content);
@@ -657,10 +683,15 @@ export function addMemory(item, options = {}) {
         const similarity = calculateTextSimilarity(existing.content, content);
 
         if (similarity >= threshold) {
-            existing.trigger_keys = Array.from(new Set([...(existing.trigger_keys || []), ...newKeys]));
+            existing.trigger_keys = Array.from(new Set([...(existing.trigger_keys || []), ...newKeys])).slice(0, 12);
 
             if (content.length > existing.content.length && content.includes(existing.content)) {
                 existing.content = content;
+            }
+
+            // 常驻状态不被融合吞掉：显式置顶的新条目应把既有条目一并提升为常驻
+            if (item.status === MEMORY_STATUS.PINNED) {
+                existing.status = MEMORY_STATUS.PINNED;
             }
 
             // 保留条目初始创建楼层，仅刷新最后活跃楼层
@@ -668,6 +699,7 @@ export function addMemory(item, options = {}) {
             existing.last_activated_floor = currentFloor;
             existing.updated_at = new Date().toISOString();
 
+            markContentDirty();
             saveCurrentState();
             console.log(`[${MODULE_NAME}] [保守融合] 匹配到高度吻合条目，融合触发词: "${existing.content}"`);
             return safeClone(existing);
@@ -700,6 +732,7 @@ export function addMemory(item, options = {}) {
     } catch {}
 
     s.memories.push(newItem);
+    markContentDirty();
     saveCurrentState();
     return safeClone(newItem);
 }
@@ -714,16 +747,19 @@ export function updateMemory(id, patch) {
     const updated = { ...current };
 
     if (typeof patch.content === 'string') {
-        const trimmed = patch.content.trim().slice(0, 150);
+        // 与准入网关保持一致的内容上限 (最长 400 字)，杜绝 UI 编辑长记忆时被静默截断
+        const maxLen = Math.max(150, Math.min(400, Number(getSettings().maxMemContentLen) || 400));
+        const trimmed = patch.content.trim().slice(0, maxLen);
         if (trimmed) {
             updated.content = trimmed;
         }
     }
 
     if (Array.isArray(patch.trigger_keys)) {
-        updated.trigger_keys = patch.trigger_keys
+        updated.trigger_keys = Array.from(new Set(patch.trigger_keys
             .filter(k => typeof k === 'string' && k.trim())
-            .map(k => k.trim());
+            .map(k => k.trim().slice(0, 30))
+        )).slice(0, 12);
     }
 
     if (patch.type) {
@@ -783,6 +819,7 @@ export function updateMemory(id, patch) {
 
     updated.updated_at = new Date().toISOString();
     s.memories[idx] = updated;
+    markContentDirty();
     saveCurrentState();
     return safeClone(updated);
 }
@@ -799,6 +836,8 @@ export function exportMemoryData() {
  * 支持策略：'merge' (合并去重) | 'replace' (全量覆盖)
  */
 export function importMemoryData(data, strategy = 'merge') {
+    // 导入必然改写记忆内容，先置脏以确保同事务落盘时推进内容修订号
+    markContentDirty();
     return importMemoryDataPackage(data, strategy, getState(), batchUpdate, getContext());
 }
 
@@ -808,6 +847,14 @@ export function deleteMemory(id) {
     const initialLen = s.memories.length;
     s.memories = s.memories.filter(m => m.id !== id);
     if (s.memories.length !== initialLen) {
+        // 同步清理指向被删条目的血缘引用，避免演化拓扑悬空
+        for (const m of s.memories) {
+            if (m && m.superseded_by === id) m.superseded_by = null;
+            if (m && Array.isArray(m.consolidated_from) && m.consolidated_from.includes(id)) {
+                m.consolidated_from = m.consolidated_from.filter(cid => cid !== id);
+            }
+        }
+        markContentDirty();
         saveCurrentState();
         return true;
     }
@@ -895,6 +942,7 @@ export function purgeArchivedMemories() {
         }
 
         s.memories = nextMemories;
+        if (purgedCount > 0 || tombstonedCount > 0) markContentDirty();
         return { success: true, removed: purgedCount, tombstoned: tombstonedCount, remaining: s.memories.length };
     });
 }
