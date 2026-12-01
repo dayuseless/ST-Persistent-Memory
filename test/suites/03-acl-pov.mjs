@@ -1311,3 +1311,82 @@ test('T167: 群聊不并入权威成员名单，在场核验仍严格 (防把豁
         mockContext.name2 = saved.name2;
     }
 }, 167);
+
+test('T187: 群聊未解析出成员时，单角色卡兜底不得把未入群角色提升为权威参与者', () => {
+    const saved = { groupId: mockContext.groupId, groups: mockContext.groups, name1: mockContext.name1, name2: mockContext.name2, characters: mockContext.characters };
+    try {
+        mockContext.name1 = '玩家';
+        mockContext.name2 = '';
+        mockContext.groupId = 'grp_solo_card';
+        mockContext.groups = [{ id: 'grp_solo_card', members: [] }];
+        mockContext.characters = [{ name: '旁观角色', avatar: 'other.png' }];
+
+        const ps = getContextParticipants(mockContext);
+        assert.deepStrictEqual(Array.from(ps), ['玩家'], '群聊成员为空时，权威名单只能有玩家，不得兜底补入角色卡');
+
+        const acl = validateMemoryAcl(
+            { scope: MEMORY_SCOPE.CHARACTER, character: '旁观角色', known_by: ['旁观角色'] },
+            ps
+        );
+        assert.strictEqual(acl.allowed, false, '未入群角色的私密记忆必须被拒，不得因兜底而通过');
+        assert.strictEqual(acl.code, 'UNAUTHORIZED_CHAR');
+    } finally {
+        mockContext.groupId = saved.groupId;
+        mockContext.groups = saved.groups;
+        mockContext.name1 = saved.name1;
+        mockContext.name2 = saved.name2;
+        mockContext.characters = saved.characters;
+    }
+}, 187);
+
+test('T188: 群聊唯一角色卡已被禁用时，兜底逻辑不得让它重新获得参与者资格', () => {
+    const saved = { groupId: mockContext.groupId, groups: mockContext.groups, name1: mockContext.name1, name2: mockContext.name2, characters: mockContext.characters };
+    try {
+        mockContext.name1 = '玩家';
+        mockContext.name2 = '';
+        mockContext.groupId = 'grp_disabled_card';
+        mockContext.groups = [{
+            id: 'grp_disabled_card',
+            members: ['旁观角色.png'],
+            disabled_members: ['旁观角色.png']
+        }];
+        mockContext.characters = [{ name: '旁观角色', avatar: '旁观角色.png' }];
+
+        const ps = getContextParticipants(mockContext);
+        assert.deepStrictEqual(Array.from(ps), ['玩家'], '被禁用的群成员不得进入权威名单');
+
+        const acl = validateMemoryAcl(
+            { scope: MEMORY_SCOPE.CHARACTER, character: '旁观角色', known_by: ['旁观角色'] },
+            ps
+        );
+        assert.strictEqual(acl.allowed, false, '被禁用角色的私密记忆必须被拒');
+        assert.strictEqual(acl.code, 'UNAUTHORIZED_CHAR');
+    } finally {
+        mockContext.groupId = saved.groupId;
+        mockContext.groups = saved.groups;
+        mockContext.name1 = saved.name1;
+        mockContext.name2 = saved.name2;
+        mockContext.characters = saved.characters;
+    }
+}, 188);
+
+test('T189: 单聊兜底仍然有效——只有一个角色卡且缺 name2/characterId 时补齐参与者', () => {
+    const saved = { groupId: mockContext.groupId, name1: mockContext.name1, name2: mockContext.name2, characters: mockContext.characters, chid: mockContext.characterId };
+    try {
+        mockContext.name1 = '玩家';
+        mockContext.name2 = '';
+        mockContext.groupId = null;
+        mockContext.characterId = undefined;
+        delete mockContext.characterId;
+        mockContext.characters = [{ name: '唯一角色' }];
+
+        const ps = getContextParticipants(mockContext);
+        assert.deepStrictEqual(Array.from(ps).sort(), ['唯一角色', '玩家'].sort(), '单聊兜底不能被群聊修复一起干掉');
+    } finally {
+        mockContext.groupId = saved.groupId;
+        mockContext.name1 = saved.name1;
+        mockContext.name2 = saved.name2;
+        mockContext.characters = saved.characters;
+        mockContext.characterId = saved.chid;
+    }
+}, 189);

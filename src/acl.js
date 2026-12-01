@@ -183,7 +183,10 @@ export function getContextParticipants(c, state = null) {
     }
 
     // 兜底保护：若环境仅有单一角色对象且未标明 name2/characterId
-    if (participants.size <= 1 && Array.isArray(c.characters) && c.characters.length === 1) {
+    // 仅适用于单聊。群聊的权威名单必须完全来自群组成员名单：
+    // 群成员为空、未解析出成员、或唯一角色卡已被禁用时，这里若兜底补人，
+    // 等于由程序自己把"未入群角色"提升为权威参与者，ACL 的前提就被破坏了。
+    if (!isGroupChat && participants.size <= 1 && Array.isArray(c.characters) && c.characters.length === 1) {
         const onlyChar = c.characters[0];
         if (onlyChar?.name && typeof onlyChar.name === 'string' && onlyChar.name.trim()) {
             participants.add(onlyChar.name.trim());
