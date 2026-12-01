@@ -1,5 +1,5 @@
 /**
- * 记忆状态管理器 (v0.1.58)
+ * 记忆状态管理器 (v0.1.59)
  * 严格落实 state_revision 状态修订号、L0 三态 PATCH 语义、真正原子回滚事务、统一ACL判定层介入、数据准入流水线、世界书升格溯源、知情集合隔离、世界书解耦、现场状态时光机解耦 (src/scene.js) 与数据迁移/导入导出解耦 (src/migration.js)
  */
 
@@ -383,6 +383,10 @@ export function updateSettings(patch) {
     try {
         window.__persistentMemory?.injectNow?.();
     } catch {}
+
+    // 对外契约：patch 合法并已写入内存与宿主配置，返回 true。
+    // 返回 false 只表示入参非法，绝不代表"写了一半"—— 中途失败会向上抛异常。
+    return true;
 }
 
 /**

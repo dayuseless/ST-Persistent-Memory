@@ -1,6 +1,6 @@
 # SillyTavern 持续记忆插件 (ST-Persistent-Memory)
 
-[![Version](https://img.shields.io/badge/version-v0.1.58-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
+[![Version](https://img.shields.io/badge/version-v0.1.59-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.12.0+-purple.svg)](https://github.com/SillyTavern/SillyTavern)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -119,7 +119,7 @@
 
 ### 方式二：手动离线包安装
 
-1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.58.zip`。
+1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.59.zip`。
 2. 解压到 SillyTavern 的扩展目录中：
    ```text
    SillyTavern/public/scripts/extensions/third-party/ST-Persistent-Memory/
@@ -255,6 +255,16 @@ node test/test-matrix.mjs
 ---
 
 ## 📝 版本历史
+
+### v0.1.59 (修复群聊权威名单越权、SDK 设置写入契约、测试文档口径；189 项测试)
+
+一次安全边界修复 + 两处契约收口，没有新增功能。
+
+- **P1 修复：群聊权威参与者名单被单聊兜底污染**。`getContextParticipants` 末尾的"单角色卡兜底"没有排除群聊——群成员为空、成员名单解析失败、或唯一角色卡已被禁用时，兜底会把该角色补进权威名单，`validateMemoryAcl` 随后对它的私密记忆返回 `allowed: true`。等于**程序自己把未入群角色提升为权威参与者**，ACL 赖以成立的前提被破坏。现在兜底只在单聊生效；群聊解析不出成员时只剩玩家，属 fail-closed，私密记忆一律被拒。
+  - 注意触发面：真实群聊里 `characters` 通常有多张卡，`length === 1` 才触发兜底，所以它不是"普遍泄露"，而是"特定配置下授权前提被放宽"。
+  - T187（群成员为空不得兜底补人）、T188（禁用角色不得恢复资格）、T189（**单聊兜底仍然有效**，防止修复顺手把单聊兼容干掉）。
+- **SDK 设置写入契约**：`updateSettings` 成功时一直不返回任何值，外部脚本拿到 `undefined`，无法区分"写成功"和"没返回"。现在成功返回 `true`、入参非法返回 `false`，中途失败仍抛异常。T190 锁住。
+- **测试文档口径**：`test/README.md` 与 `test-matrix.mjs` 头部长期停留在 156 项。现在统一为实际数字，并明确"以 `npm test` 末行为唯一权威口径"。同时写明 **T168 从未存在**（`git log -S "T168"` 为空，是编号预留跳号，不是被删除或遗漏的用例）。
 
 ### v0.1.58 (注入按发生楼层正序、新增缓冲层；172 项测试)
 

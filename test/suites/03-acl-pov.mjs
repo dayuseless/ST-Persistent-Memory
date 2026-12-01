@@ -1124,7 +1124,7 @@ test('T161: 降级记忆不跨会话外溢 (导出到不同参与者的会话时
         mockContext.characters = [{ name: '路明非' }];
 
         const crossImport = importMemoryData({
-            version: '0.1.58',
+            version: '0.1.59',
             memories: [downgraded]
         }, 'merge');
         assert.strictEqual(crossImport.imported, 0, '降级条目不得跨会话外溢');
@@ -1137,7 +1137,7 @@ test('T161: 降级记忆不跨会话外溢 (导出到不同参与者的会话时
         mockContext.name2 = '龙族';
         mockContext.characters = [{ name: '龙族' }];
         const sameImport = importMemoryData({
-            version: '0.1.58',
+            version: '0.1.59',
             memories: [downgraded]
         }, 'merge');
         assert.strictEqual(sameImport.imported, 1, '同一对当事人之间允许携带');

@@ -7,7 +7,7 @@
  *   test/test-matrix.mjs  本文件：按全局序号串起全部套件
  *
  * 用法：
- *   node test/test-matrix.mjs               全量（默认，等价于拆分前的 156 项矩阵）
+ *   node test/test-matrix.mjs               全量（默认；当前 188 项，以末行统计为准）
  *   node test/test-matrix.mjs --suite acl   只跑某个套件（诊断用，非隔离保证）
  *   node test/test-matrix.mjs --list        列出套件与用例归属
  */

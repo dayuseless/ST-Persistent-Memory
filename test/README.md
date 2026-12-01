@@ -10,28 +10,40 @@ test/
 ├── harness.mjs              宿主 mock（localStorage / window / 上下文）+ 用例注册表 + 执行器
 ├── test-matrix.mjs          入口：按全局序号串起全部套件
 └── suites/
-    ├── 01-state-core.mjs            27 项  状态机 / 持久化 / 事务 / 生命周期      src/state.js
-    ├── 02-migration-io.mjs          10 项  迁移载入 / 导入导出 / 备份兼容        src/migration.js
-    ├── 03-acl-pov.mjs               23 项  权限路由 / 知情范围 / POV 双向校验    src/acl.js
-    ├── 04-injector-budget.mjs       10 项  注入引擎 / 模板 / Token 预算 / 唤醒    src/injector.js + prompt.js
+    ├── 01-state-core.mjs            36 项  状态机 / 持久化 / 事务 / 生命周期      src/state.js
+    ├── 02-migration-io.mjs          13 项  迁移载入 / 导入导出 / 备份兼容        src/migration.js
+    ├── 03-acl-pov.mjs               35 项  权限路由 / 知情范围 / POV 双向校验    src/acl.js
+    ├── 04-injector-budget.mjs       16 项  注入引擎 / 模板 / Token 预算 / 唤醒    src/injector.js + prompt.js
     ├── 05-semantic-retrieval.mjs     9 项  向量检索 / 融合打分 / 分词            src/semantic.js
-    ├── 06-extraction-pipeline.mjs   24 项  提炼 / 回溯 / 归并 / 落盘              src/extractor.js + backlog.js + consolidator.js + apply.js
+    ├── 06-extraction-pipeline.mjs   25 项  提炼 / 回溯 / 归并 / 落盘              src/extractor.js + backlog.js + consolidator.js + apply.js
     ├── 07-scene-timemachine.mjs      6 项  现场快照 / 时光机 / 回滚              src/scene.js
     ├── 08-worldbook.mjs             10 项  世界书关联 / 差量写回 / 升格           src/lorebook.js
     ├── 09-parser-schema.mjs          8 项  文本清洗 / JSON 容错 / Schema 准入     src/parser.js + schema.js
     ├── 10-api-network.mjs            8 项  网络请求 / 降级 / 超时 / 鉴权           src/api.js
-    ├── 11-ui-commands.mjs           13 项  界面组件 / 指令 / 悬浮球 / 状态栏     src/ui.js + src/ui/* + commands.js
-    ├── 12-sdk-contract.mjs           4 项  外部 SDK 契约 / 状态所有权            src/sdk.js
+    ├── 11-ui-commands.mjs           14 项  界面组件 / 指令 / 悬浮球 / 状态栏     src/ui.js + src/ui/* + commands.js
+    ├── 12-sdk-contract.mjs           5 项  外部 SDK 契约 / 状态所有权            src/sdk.js
     ├── 13-packaging-integrity.mjs    3 项  打包 / CRC / 版本一致性               scripts/pack-zip.mjs + manifest
     └── 14-integration-e2e.mjs        1 项  全链路集成总成                       src/index.js
 ```
 
-合计 156 项，与拆分前逐项对应（T1–T156，无删改、无合并）。
+拆分当时合计 156 项（T1–T156，与拆分前逐项对应，无删改、无合并）。此后每个版本持续追加
+回归用例，**当前全量 189 项**。
+
+> 项数以 `npm test` 末行输出为唯一权威口径。本文件里的数字若与实际不一致，说明文档没跟上，
+> 应以实跑为准并顺手更新这里——不要反过来怀疑测试。
+
+## 关于用例编号
+
+编号是**全局执行序号**，一旦分配就不再重排，因此会随历史出现跳号与追加并存：
+
+- **T168 不存在**，且从未在 git 历史中出现过（`git log -S "T168"` 为空）。它是编号预留后直接跳过的空位，
+  不是被删除、合并或遗漏的用例。
+- 新增用例取"当前最大编号 + 1"（如 v0.1.57–0.1.59 依次为 T169–T189），所以编号不连续属正常现象。
 
 ## 运行
 
 ```bash
-npm test                          # 全量 156 项（权威口径）
+npm test                          # 全量 189 项（权威口径）
 node test/test-matrix.mjs --suite acl      # 只跑单个套件
 node test/test-matrix.mjs --list           # 列出全部用例与归属
 ```

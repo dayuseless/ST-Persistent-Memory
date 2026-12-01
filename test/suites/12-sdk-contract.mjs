@@ -169,7 +169,7 @@ testAsync('T118: 本地算法与 SDK 零网络调用契约 (Zero-Fetch & Zero-Ne
         // 5.1 验证全局对象自动挂载
         const api = getGlobalApi();
         assert.ok(api, 'getGlobalApi 必须返回实例');
-        assert.strictEqual(api.version, '0.1.58', 'SDK 版本必须严格为 0.1.58');
+        assert.strictEqual(api.version, '0.1.59', 'SDK 版本必须严格为 0.1.59');
         assert.strictEqual(globalThis.STPersistentMemoryAPI, api, '必须挂载至 globalThis.STPersistentMemoryAPI');
 
         // 5.2 状态与配置接口
@@ -457,3 +457,27 @@ test('T130: 外部 SDK 深度安全防御契约测试 (原型污染拒止、复�
         loadCurrentState();
     }
 }, 130);
+
+test('T190: 设置写入契约明确——成功返回 true，入参非法返回 false，绝不返回 undefined', () => {
+    const api = getGlobalApi();
+    assert.ok(api && typeof api.updateSettings === 'function', 'SDK 必须暴露 updateSettings');
+
+    // 1. 非法入参
+    assert.strictEqual(api.updateSettings(null), false, 'null 必须返回 false');
+    assert.strictEqual(api.updateSettings('not-an-object'), false, '字符串必须返回 false');
+    assert.strictEqual(api.updateSettings(undefined), false, 'undefined 必须返回 false');
+
+    // 2. 合法入参：必须明确返回 true，不能是 undefined
+    const before = getSettings().injectionDepth;
+    const ret = api.updateSettings({ injectionDepth: (Number(before) || 1) });
+    assert.strictEqual(ret, true, '写入成功必须返回 true（旧实现返回 undefined，外部脚本无法判断成败）');
+    assert.notStrictEqual(ret, undefined, '严禁以 undefined 表示成功');
+
+    // 3. 底层 state.updateSettings 保持同一契约
+    const direct = updateSettings({ injectionDepth: (Number(before) || 1) });
+    assert.strictEqual(direct, true, 'state.updateSettings 成功也应返回 true');
+    assert.strictEqual(updateSettings(123), false, 'state.updateSettings 非法入参返回 false');
+
+    clearStateCache();
+    loadCurrentState();
+}, 190);
