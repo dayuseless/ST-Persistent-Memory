@@ -35,6 +35,7 @@ globalThis.mockContext = {
         { is_user: false, name: '角色A', mes: '你好，很高兴见到你。' }
     ],
     chatMetadata: {},
+    saveMetadata: () => true,
     extensionSettings: {},
     setExtensionPrompt: (key, prompt, pos, depth) => {
         globalThis.mockContext._injectedKey = key;

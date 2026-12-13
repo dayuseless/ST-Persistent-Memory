@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 全局开放 API 接口层 (Global SDK, v0.1.59)
+ * ST-Persistent-Memory - 全局开放 API 接口层 (Global SDK, v0.1.60)
  * 
  * 核心设计目标：
  * 1. 挂载 window.STPersistentMemoryAPI 与 globalThis.STPersistentMemoryAPI，
@@ -65,7 +65,12 @@ export function buildGlobalApi() {
         // 状态与配置 (返回只读深拷贝快照)
         getState: () => safeClone(getState()),
         getStateSnapshot: () => safeClone(getState()),
-        getSettings: () => safeClone(getSettings()),
+        getSettings: () => {
+            const snapshot = safeClone(getSettings());
+            delete snapshot.customApiKey;
+            delete snapshot.embeddingApiKey;
+            return snapshot;
+        },
         updateSettings: (patch) => {
             if (!patch || typeof patch !== 'object') return false;
             return updateSettings(safeClone(patch));

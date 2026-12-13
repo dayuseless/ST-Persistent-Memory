@@ -1,5 +1,5 @@
 /**
- * 注入引擎 (v0.1.59)
+ * 注入引擎 (v0.1.60)
  * 严格落实：
  * 1. P0 统一 ACL 准出端 (Egress) 访问控制与 POV 知情范围路由
  * 2. P1-01 角色级知情范围严格路由 (生成主体 POV 与现场角色集合严格解耦)
@@ -10,7 +10,8 @@
 
 import { MODULE_NAME, INJECT_KEY, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_SCOPE, MEMORY_TYPES, INJECTION_TEMPLATES } from './config.js';
 import { getState, getSettings, saveCurrentState } from './state.js';
-import { buildQueryContext, calculateHybridMemoryScore, rankCandidatesWithRRF } from './semantic.js';
+import { buildQueryContext, calculateHybridMemoryScore, rankCandidatesWithRRF, embeddingModelKey, fetchQueryEmbedding } from './semantic.js';
+import { watchSession } from './session.js';
 import { canRecipientAccessMemory } from './acl.js';
 
 function getContext() {
@@ -285,6 +286,23 @@ export function getLastInjectionSnapshot(forceRefresh = false) {
  * @param {object} [options={}]
  * @param {boolean} [options.dryRun=false] - 是否仅执行测算与快照记录而不真正向 SillyTavern 注入
  */
+export async function injectForMessage() {
+    const c = getContext();
+    const settings = getSettings();
+    if (!c || !settings.enabled) return;
+    if (settings.embeddingProvider !== 'custom_api' || settings.externalQueryEnabled !== true ||
+        settings.semanticRetrievalEnabled === false) return buildAndInjectMemoryPrompt();
+    const state = getState();
+    const current = watchSession(c, Math.max(0, c.chat.length - 2));
+    let external;
+    if (state.memories.some(m => m.embedding_provider === 'custom_api' && m.embedding_model_key === embeddingModelKey(settings))) {
+        try {
+            external = await fetchQueryEmbedding(buildQueryContext(c, state.scene, settings).queryText, settings);
+        } catch { console.warn('[持续记忆] 查询向量不可用，本轮使用本地检索'); }
+    }
+    if (current()) return buildAndInjectMemoryPrompt({ external });
+}
+
 export function buildAndInjectMemoryPrompt(options = {}) {
     const isDryRun = Boolean(options && options.dryRun);
     const c = getContext();
@@ -316,17 +334,16 @@ export function buildAndInjectMemoryPrompt(options = {}) {
     const memories = state.memories || [];
 
     // 1. 确定当前在场角色 (P0: 严格区分 undefined 未知与 [] 显式无人)
-    const currentChid = c.this_chid;
-    const charName = c.characters?.[currentChid]?.name || '角色';
+    const charName = getGeneratingEntity(c);
     const userName = c.name1 || 'User';
 
     let inScene;
     if (scene.in_scene_characters === undefined) {
-        inScene = [charName, userName];
+        inScene = [charName, userName].filter(Boolean);
     } else if (Array.isArray(scene.in_scene_characters)) {
         inScene = scene.in_scene_characters;
     } else {
-        inScene = [charName, userName];
+        inScene = [];
     }
 
     // 若处于群聊且存在群组禁言/禁用成员列表 (disabled_members)，在场名单中自动剔除已静音/禁用的角色
@@ -422,20 +439,29 @@ export function buildAndInjectMemoryPrompt(options = {}) {
             sceneLines = assembleSceneLines(curLoc, curTime, curAct, curTen, curUnres, curChars, template);
         }
 
-        // 阶段 5：硬性截断兜底 (保证估算绝对不超过 effectiveMaxSceneTokens)
-        while (estimateTokens(sceneLines.join('\n')) > effectiveMaxSceneTokens && sceneLines.length > 1) {
-            sceneLines.pop();
+        // Remove whole fields before rendering. Popping rendered lines would
+        // drop the XML closing tag or leave a single compact line over budget.
+        if (estimateTokens(sceneLines.join('\n')) > effectiveMaxSceneTokens) {
+            const fields = [curLoc, curTime, curAct, curTen, curUnres, curChars];
+            for (const i of [5, 1, 2, 0]) {
+                fields[i] = i === 5 ? undefined : '';
+                sceneLines = assembleSceneLines(...fields, template);
+                if (estimateTokens(sceneLines.join('\n')) <= effectiveMaxSceneTokens) break;
+            }
+            if (!fields.some(Boolean) || estimateTokens(sceneLines.join('\n')) > effectiveMaxSceneTokens) sceneLines = [];
         }
     }
 
     // 3. 计算剩余记忆预算 (扣减 L0 实际消耗与模板全开销)
     const sceneTokenCost = sceneLines.length > 0 ? estimateTokens(sceneLines.join('\n')) : 0;
     let remainingTokens = Math.max(0, maxAvailableForContent - sceneTokenCost);
-    const memorySectionHeaderTokens = estimateTokens(envelope.memSectionHeader);
+    const memorySectionHeaderTokens = estimateTokens([envelope.memSectionHeader, envelope.memSectionFooter].filter(Boolean).join('\n')) + 1;
     let memorySectionReserved = false;
 
     // 4. 构建现场语义查询与扫描上下文 (结合近期对话与现场焦点)
     const queryContext = buildQueryContext(c, scene, settings);
+    if (settings.externalQueryEnabled === true && options.external?.key === embeddingModelKey(settings)
+        && options.external.queryText === queryContext.queryText) queryContext.external = options.external;
 
     // P1-01 核心修复：确定当前生成请求的接收主体 (Generating Entity / POV)
     const generatingEntity = getGeneratingEntity(c);
@@ -513,8 +539,13 @@ export function buildAndInjectMemoryPrompt(options = {}) {
         const loreTag = (mem.lorebook_ref && typeof mem.lorebook_ref === 'object' && mem.lorebook_ref.entry_name)
             ? (template === INJECTION_TEMPLATES.ENGLISH ? ` [Lore: ${mem.lorebook_ref.entry_name}]` : ` [世界书关联: ${mem.lorebook_ref.entry_name}]`)
             : '';
-        const formattedLine = formatMemoryLine(mem, prefix, loreTag, extraWarning, template);
-        const itemTokens = estimateTokens(formattedLine);
+        let formattedLine = formatMemoryLine(mem, prefix, loreTag, extraWarning, template);
+        if (syncProtocol) {
+            formattedLine = template === INJECTION_TEMPLATES.XML
+                ? formattedLine.replace('<memory ', () => '<memory id="' + escapeXmlAttr(mem.id) + '" ')
+                : '[ID: ' + mem.id + '] ' + formattedLine;
+        }
+        const itemTokens = estimateTokens(formattedLine) + 1;
 
         // 常驻项 (Pinned)
         if (mem.status === MEMORY_STATUS.PINNED || mem.is_pinned === true) {

@@ -32,12 +32,12 @@ test('T3.1: 越权提权防护 (Scope Escalation Guard) 拦截将已有受限记
 }, 4);
 
 test('T3.2: shared 记忆的 known_by 不可被相似新条目扩大', () => {
-    const state = getState();
-    state.memories = [];
     // 在群聊环境中（角色A与角色B均为会话合法成员），核验语义相似条目无法突破已有 ACL 扩大知情权
     mockContext.groupId = 'grp_test_acl';
     mockContext.groups = [{ id: 'grp_test_acl', members: ['角色A', '角色B'] }];
     try {
+        const state = getState();
+        state.memories = [];
         addMemory({
             content: '角色A知道藏宝图藏在枯井下',
             type: 'fact',
@@ -61,11 +61,11 @@ test('T3.2: shared 记忆的 known_by 不可被相似新条目扩大', () => {
 }, 5);
 
 test('T3.3: character 私知不可借相似条目转移给另一角色', () => {
-    const state = getState();
-    state.memories = [];
     mockContext.groupId = 'grp_test_acl';
     mockContext.groups = [{ id: 'grp_test_acl', members: ['角色A', '角色B'] }];
     try {
+        const state = getState();
+        state.memories = [];
         addMemory({ content: '角色A看过密诏原件', type: 'fact', scope: 'character', character: '角色A' });
         const attemptedTransfer = addMemory({ content: '角色A看过密诏原件', type: 'fact', scope: 'character', character: '角色B' });
 

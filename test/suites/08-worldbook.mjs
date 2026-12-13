@@ -621,6 +621,7 @@ testAsync('T112: 世界书长程事实差量智能压缩与去重归并契约测
         mockContext.saveWorldInfo = async (name, data) => {
             savedBookName = name;
             savedBookData = data;
+            return true; // 宿主替身不支持直接回读，显式确认它接受的写入
         };
 
         const state = getState();

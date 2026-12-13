@@ -2,12 +2,12 @@
  * ST-Persistent-Memory - 全量与长程历史回溯消化管道 (Backlog Digestion Pipeline)
  * 职责：
  * 1. 历史对话连续滑动窗口分块划分 (chunkSize + overlap)
- * 2. 对话逆序字符预算截断控制 (MAX_SINGLE_MSG_CHARS, MAX_TOTAL_CONVERSATION_CHARS)
+ * 2. 按字符预算切分连续消息，按实际覆盖范围推进进度
  * 3. 异步递进批次调度、实时进度汇报与任务可控中止 (AbortController + 标志位)
  * 4. 会话隔离检查，防止中途会话切换导致的数据串线落盘
  * 5. 批次消化后自动触发未激活记忆沉睡巡检及链式长程宏观归并
  *
- * @version 0.1.59
+ * @version 0.1.60
  */
 
 import { MODULE_NAME, MEMORY_TYPES, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_SCOPE } from './config.js';
@@ -27,8 +27,11 @@ import {
 } from './apply.js';
 import {
     getChatTurnCount,
-    getChatIdentifier
+    getChatIdentifier,
+    isDigestRunningFor
 } from './extractor.js';
+import { watchSession } from './session.js';
+import { digestWindows } from './digest-window.js';
 import { triggerMemoryConsolidation } from './consolidator.js';
 
 function getContext() {
@@ -50,6 +53,16 @@ export function findMessageIndexByTurn(chat, targetTurn) {
         }
     }
     return 0;
+}
+
+// A window can end between consecutive user posts. A turn count alone
+// cannot move past them. Accept a saved offset only within that user run.
+export function nextDigestIndex(chat, state) {
+    const first = findMessageIndexByTurn(chat, state.last_digest_floor || 0);
+    const offset = state.last_digest_message;
+    if (Number.isInteger(offset) && offset > first && offset <= chat.length &&
+        chat.slice(first, offset).every(m => m.is_user)) return offset;
+    return first;
 }
 
 let isBacklogRunning = false;
@@ -94,6 +107,9 @@ export async function triggerBacklogDigest(options = {}) {
     if (isBacklogRunning) {
         return { success: false, reason: '历史全量提炼任务正在执行中，请勿重复发起' };
     }
+    if (isDigestRunningFor(c)) {
+        return { success: false, reason: '当前聊天还在提炼中，请稍后重试回溯' };
+    }
 
     const startChatId = getChatIdentifier(c);
     if (!startChatId) {
@@ -114,14 +130,10 @@ export async function triggerBacklogDigest(options = {}) {
     const overlap = Math.max(1, Math.min(4, Number(options.overlap) || 2));
 
     const state = getState();
-    let startMsgIdx = 0;
-
-    if (!fromStart && state.memories && state.memories.length > 0 && (state.last_digest_floor || 0) > 0) {
-        startMsgIdx = findMessageIndexByTurn(chat, state.last_digest_floor);
-    }
+    const startMsgIdx = fromStart ? 0 : nextDigestIndex(chat, state);
 
     const totalMessages = chat.length;
-    if (startMsgIdx >= totalMessages - 1) {
+    if (startMsgIdx >= totalMessages) {
         if (currentBacklogTask?.id === taskId) {
             isBacklogRunning = false;
             currentBacklogTask = null;
@@ -129,21 +141,8 @@ export async function triggerBacklogDigest(options = {}) {
         return { success: true, batchesProcessed: 0, totalMemories: state.memories.length, reason: '当前历史均已提炼完成，无新增未消化轮次' };
     }
 
-    // 构建连续滑动窗口批次
-    const batches = [];
-    let cursor = startMsgIdx;
-    const step = Math.max(2, chunkSize - overlap);
-
-    while (cursor < totalMessages) {
-        const end = Math.min(totalMessages, cursor + chunkSize);
-        if (end - cursor >= 2) {
-            batches.push({ start: cursor, end });
-        } else if (batches.length > 0) {
-            batches[batches.length - 1].end = totalMessages;
-        }
-        cursor += step;
-        if (end >= totalMessages) break;
-    }
+    const stillCurrent = watchSession(c, startMsgIdx, totalMessages);
+    const batches = digestWindows(chat, c.name1, startMsgIdx, totalMessages, chunkSize, overlap);
 
     if (batches.length === 0) {
         if (currentBacklogTask?.id === taskId) {
@@ -158,7 +157,19 @@ export async function triggerBacklogDigest(options = {}) {
     let batchesProcessed = 0;
     const admissionTotals = { rejected: 0, downgraded: 0 };
     const isAborted = () => task.aborted || task.controller.signal.aborted;
-
+    const stop = reason => ({ success: false,
+        reason: fromStart && !batchesProcessed && state.last_digest_floor
+            ? reason + '。原进度已保留，如需从头开始请重新选择全量回溯' : reason,
+        batchesProcessed, totalBatches: batches.length,
+        totalMemories: state.memories.length, partial: batchesProcessed > 0 });
+    const valid = () => stillCurrent() && getSettings().enabled;
+    const report = (i, batch, summary) => {
+        try {
+            options.onProgress?.({ currentBatch: i + 1, totalBatches: batches.length,
+                percent: Math.round(100 * (i + 1) / batches.length), startMsgIdx: batch.start,
+                endMsgIdx: batch.end, summary, memCount: state.memories.length });
+        } catch (err) { console.warn('回溯进度回调失败', err); }
+    };
     try {
         for (let i = 0; i < batches.length; i++) {
             // 检查取消信号
@@ -168,8 +179,8 @@ export async function triggerBacklogDigest(options = {}) {
             }
 
             // 检查跨会话切换保护
-            const curChatId = getChatIdentifier(c);
-            if (curChatId !== startChatId) {
+            const curChatId = getChatIdentifier(getContext());
+            if (!valid() || curChatId !== startChatId) {
                 console.warn(`[${MODULE_NAME}] [Backlog] 检测到用户中途切换了会话 (${startChatId} -> ${curChatId})，自动安全终止全量回溯！`);
                 return { success: false, aborted: true, batchesProcessed, totalMemories: getState().memories.length, reason: '切换会话安全中断' };
             }
@@ -177,27 +188,7 @@ export async function triggerBacklogDigest(options = {}) {
             const batch = batches[i];
             const batchSlice = chat.slice(batch.start, batch.end);
 
-            // 格式化当前批次的对话文本 (P2-02 修复：单批总对话字符预算约束，逆序优先保留最新)
-            const MAX_SINGLE_MSG_CHARS = 1000;
-            const MAX_TOTAL_CONVERSATION_CHARS = 3500;
-            const formattedMsgs = [];
-            let accumulatedChars = 0;
-
-            for (let j = batchSlice.length - 1; j >= 0; j--) {
-                const m = batchSlice[j];
-                const sender = m.is_user ? (c.name1 || 'User') : (m.name || 'AI');
-                let rawMes = typeof m.mes === 'string' ? m.mes.trim() : '';
-                if (rawMes.length > MAX_SINGLE_MSG_CHARS) {
-                    rawMes = rawMes.slice(0, 600) + '\n...[中间叙事已压缩]...\n' + rawMes.slice(-300);
-                }
-                const formatted = `[${sender}]: ${rawMes}`;
-                if (accumulatedChars + formatted.length > MAX_TOTAL_CONVERSATION_CHARS && formattedMsgs.length >= 2) {
-                    break;
-                }
-                formattedMsgs.unshift(formatted);
-                accumulatedChars += formatted.length;
-            }
-            const conversationText = formattedMsgs.join('\n\n');
+            const conversationText = batch.text;
 
             // 获取当前最新状态（前一批次累积演化后的现场与记忆）
             const curState = getState();
@@ -265,19 +256,18 @@ export async function triggerBacklogDigest(options = {}) {
 
             let response = null;
             try {
+                if (!valid()) return stop('会话或消息发生变化，回溯已停止');
                 response = await executeDigestRequest(c, digestPrompt, settings, task.controller.signal);
             } catch (reqErr) {
                 if (isAborted()) {
                     console.log(`[${MODULE_NAME}] [Backlog] 请求异常期间检测到任务已被用户中止`);
                     return { success: false, aborted: true, batchesProcessed, totalMemories: getState().memories.length, reason: '任务已被用户中止' };
                 }
-                console.warn(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1} 请求失败: ${reqErr.message}，跳过本批`);
-                continue;
+                return stop('第 ' + (i + 1) + ' 批失败，请从中断处重试：' + reqErr.message);
             }
 
             if (!response) {
-                console.warn(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1} 未收到有效回复，跳过本批`);
-                continue;
+                return stop('模型未返回有效回复，未推进本批进度');
             }
 
             // 再次验证会话是否发生切换与取消
@@ -285,7 +275,7 @@ export async function triggerBacklogDigest(options = {}) {
                 console.log(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1} 请求返回后检测到任务已被用户中止，丢弃本批结果`);
                 return { success: false, aborted: true, batchesProcessed, totalMemories: getState().memories.length, reason: '任务已被用户中止' };
             }
-            if (getChatIdentifier(c) !== startChatId) {
+            if (!valid() || getChatIdentifier(getContext()) !== startChatId) {
                 return { success: false, aborted: true, batchesProcessed, totalMemories: getState().memories.length, reason: '切换会话安全中断' };
             }
 
@@ -293,20 +283,14 @@ export async function triggerBacklogDigest(options = {}) {
             const latestState = getState();
             if ((latestState.content_revision || 0) !== batchStartRevision) {
                 console.warn(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1} 请求期间检测到记忆/场景内容被编辑 (rev.${batchStartRevision} -> rev.${latestState.content_revision})，为防数据冲突跳过本批提交`);
-                continue;
+                return stop('回溯期间发生手动编辑，未推进本批进度');
             }
 
-            const participants = getContextParticipants(c, latestState);
+            const participants = getContextParticipants(getContext(), latestState);
             const rawPayload = cleanAndParseJson(response);
 
             if (!rawPayload) {
-                const isRefusal = /cannot fulfill|safety policy|content policy|adult roleplay|explicit|as an ai/i.test(response);
-                if (isRefusal) {
-                    console.warn(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1} 模型因安全审查拒绝处理 (NSFW/成人内容拦截)，已跳过本批`);
-                } else {
-                    console.warn(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1} 模型返回无法解析为有效 JSON (可能因上下文膨胀或截断)，跳过本批`);
-                }
-                continue;
+                return stop('第 ' + (i + 1) + ' 批无法解析，未推进本批进度');
             }
 
             if (isQuietDigestPayload(rawPayload)) {
@@ -316,14 +300,15 @@ export async function triggerBacklogDigest(options = {}) {
                 const turnAtBatchEnd = getChatTurnCount(chat.slice(0, batch.end));
                 const quietSummary = unwrapJsonPayload(rawPayload)?.summary || '阶段情境平稳，无新增记忆';
                 batchUpdate(() => {
+                    latestState.turn_count = turnAtBatchEnd;
                     latestState.last_digest_floor = turnAtBatchEnd;
+                    latestState.last_digest_message = batch.end;
                     latestState.last_digest_time = new Date().toLocaleTimeString();
                     latestState.last_digest_summary = `历史回溯 (${i + 1}/${batches.length}): ${quietSummary}`;
                     latestState.last_digest_error = null;
                 });
                 batchesProcessed++;
-                const percent = Math.round(((i + 1) / batches.length) * 100);
-                console.log(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1}/${batches.length} 完成 (${percent}%): ${quietSummary}`);
+                report(i, batch, quietSummary);
                 continue;
             }
 
@@ -342,7 +327,9 @@ export async function triggerBacklogDigest(options = {}) {
                     const dgCount = Array.isArray(payload.downgrades) ? payload.downgrades.length : 0;
                     admissionTotals.rejected += rejCount;
                     admissionTotals.downgraded += dgCount;
+                    latestState.turn_count = turnAtBatchEnd;
                     latestState.last_digest_floor = turnAtBatchEnd;
+                    latestState.last_digest_message = batch.end;
                     latestState.last_digest_time = new Date().toLocaleTimeString();
                     latestState.last_digest_rejections = payload.rejections || [];
                     latestState.last_digest_downgrades = payload.downgrades || [];
@@ -351,24 +338,9 @@ export async function triggerBacklogDigest(options = {}) {
                 });
 
                 batchesProcessed++;
-                const percent = Math.round(((i + 1) / batches.length) * 100);
-                console.log(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1}/${batches.length} 完成 (${percent}%): ${batchSummary}`);
-
-                if (typeof options.onProgress === 'function') {
-                    try {
-                        options.onProgress({
-                            currentBatch: i + 1,
-                            totalBatches: batches.length,
-                            percent: percent,
-                            startMsgIdx: batch.start,
-                            endMsgIdx: batch.end,
-                            summary: batchSummary,
-                            memCount: curState.memories.length
-                        });
-                    } catch {}
-                }
+                report(i, batch, batchSummary);
             } else {
-                console.warn(`[${MODULE_NAME}] [Backlog] 批次 ${i + 1} Payload 格式未通过，跳过`);
+                return stop('模型输出校验失败，未推进本批进度');
             }
         }
 
@@ -376,6 +348,7 @@ export async function triggerBacklogDigest(options = {}) {
             return { success: false, aborted: true, batchesProcessed, totalMemories: getState().memories.length, reason: '任务已被用户中止' };
         }
 
+        if (!valid()) return stop('会话或消息发生变化，回溯已停止');
         const finalState = getState();
         const admissionNote = (admissionTotals.rejected || admissionTotals.downgraded)
             ? `（累计准入: 降级 ${admissionTotals.downgraded} 条，拦截 ${admissionTotals.rejected} 条）`
@@ -385,13 +358,14 @@ export async function triggerBacklogDigest(options = {}) {
 
         // 历史回溯消化完成后：
         // 1. 执行未命中记忆沉睡巡检
-        const lastTurn = getChatTurnCount(chat);
+        const lastTurn = getChatTurnCount(chat.slice(0, totalMessages));
         applyInactivitySleep(lastTurn, settings);
 
         // 2. 自动链式触发高阶宏观归并 (固化压缩琐碎细节)
         if (settings.autoConsolidate !== false) {
             console.log(`[${MODULE_NAME}] [Backlog] 全量提炼完成，链式启动宏观归并固化...`);
             setTimeout(() => {
+                if (!valid() || getSettings().autoConsolidate === false) return;
                 triggerMemoryConsolidation(true).catch(err => {
                     console.error(`[${MODULE_NAME}] [Backlog] 归并异常:`, err);
                 });

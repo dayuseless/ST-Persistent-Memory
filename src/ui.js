@@ -1,5 +1,5 @@
 /**
- * UI 管理器 (v0.1.59)：原生扩展抽屉集成、屏幕快捷悬浮按钮（支持自由拖拽与持久化）与 HUD 侧边控制台
+ * UI 管理器 (v0.1.60)：原生扩展抽屉集成、屏幕快捷悬浮按钮（支持自由拖拽与持久化）与 HUD 侧边控制台
  * 全面升级：傻瓜式与详细式双模式架构（默认傻瓜全托管，详细参数弹窗微调）、UI组件化解耦、统一ACL判定层介入、行内即时编辑、记忆数据独立导出/导入迁移、世界书升格安全确认
  */
 
@@ -39,6 +39,8 @@ let isSceneHistoryOpen = false; // 现场快照时光机历史面板展开状态
 /**
  * 初始化 UI 并绑定事件
  */
+import { watchSession } from './session.js';
+
 function initUI() {
     createPanelDOM();
     createFloatingButton(() => togglePanel());
@@ -463,8 +465,8 @@ function renderPanelContent() {
                             <i class="fa-solid fa-compress" style="color: #2563eb;"></i> 宏观归并
                         </button>
                         ${archivedOrTerminalCount > 0 ? `
-                        <button id="pm-purge-archived-btn" class="pm-btn-secondary" style="padding: 3px 8px; font-size: 11px; color: #dc2626;" title="永久清理已结项或迭代的废弃记忆">
-                            <i class="fa-solid fa-trash-can"></i> 清理终态
+                        <button id="pm-purge-archived-btn" class="pm-btn-secondary" style="padding:3px 8px;font-size:11px;color:#dc2626" title="删除无关联终态记录，关联条目保留原文用于历史比对">
+                            <i class="fa-solid fa-trash-can"></i> 整理终态
                         </button>` : ''}
                     </div>
                 </div>
@@ -1297,7 +1299,7 @@ function bindPanelEvents(container) {
 
         const state = getState();
         const c = window.SillyTavern?.getContext?.();
-        const curCharName = c?.characters?.[c?.this_chid]?.name || '角色';
+        const curCharName = c?.characters?.[c.characterId ?? c.this_chid]?.name || c?.name2 || '';
         const currentTurn = Array.isArray(c?.chat) ? c.chat.filter(m => !m.is_user).length : 0;
 
         let memData = {
@@ -1393,7 +1395,8 @@ function bindPanelEvents(container) {
             const updated = updateMemory(id, {
                 content: newContent,
                 trigger_keys: newKeys,
-                lorebook_ref: newLore ? { entry_name: newLore, book: memObj?.lorebook_ref?.book || '', entry_uid: memObj?.lorebook_ref?.entry_uid ?? null } : null
+                lorebook_ref: newLore ? { ...memObj?.lorebook_ref, entry_name: newLore,
+                    entry_uid: newLore === memObj?.lorebook_ref?.entry_name ? memObj.lorebook_ref.entry_uid : null } : null
             });
             if (updated) {
                 window.toastr?.success?.('记忆已成功修改！', '持续记忆');
@@ -1407,6 +1410,7 @@ function bindPanelEvents(container) {
 
             try {
                 // 1. Dry run 获取差量与目标信息
+                const current = watchSession(getContext());
                 const previewRes = await syncMemoryDeltaToWorldInfo(id, { dryRun: true });
                 if (!previewRes.success) {
                     if (previewRes.alreadySynced) {
@@ -1420,7 +1424,8 @@ function bindPanelEvents(container) {
 
                 // 2. 弹出确认框 (显示 diff 预览与勾选项)
                 showSyncLoreModal(previewRes.preview, async (markCompleted, compactUpdates) => {
-                    const commitRes = await syncMemoryDeltaToWorldInfo(id, { markCompleted, compactUpdates });
+                    if (!current()) return window.toastr?.warning?.('会话已切换，请重新预览');
+                    const commitRes = await syncMemoryDeltaToWorldInfo(id, { markCompleted, compactUpdates, preview: previewRes.preview });
                     if (commitRes.success) {
                         window.toastr?.success?.(`已成功将动态事实写回至世界书【${commitRes.bookName} - ${commitRes.entryName}】！`, '持续记忆');
                         renderPanelContent();
@@ -1447,10 +1452,15 @@ function bindPanelEvents(container) {
                     return;
                 }
 
+                const current = watchSession(getContext());
+                const version = memObj.updated_at;
                 const activeBookInfo = await getActiveWorldBookInfo();
                 const defaultBook = activeBookInfo?.bookName || '';
 
                 showPromoteLoreModal(memObj, defaultBook, async ({ bookName, entryName, keys, content, markCompleted }) => {
+                    if (!current() || !getState().memories.includes(memObj) || memObj.updated_at !== version) {
+                        return window.toastr?.warning?.('会话或记忆已变化，请重新确认');
+                    }
                     const res = await promoteMemoryToWorldInfo(id, {
                         bookName,
                         entryName,
@@ -1711,11 +1721,11 @@ function bindPanelEvents(container) {
 
     // 清理已结项与废弃归档记忆
     container.querySelector('#pm-purge-archived-btn')?.addEventListener('click', () => {
-        const confirmed = confirm('确定要永久清理所有已结项 (completed)、已迭代 (superseded)、已证伪 (refuted) 及已归档的记忆吗？\n注意：此操作不可撤销！');
+        const confirmed = confirm('将删除无关联的终态记录。关联记录保留原文（最多 400 字）用于历史比对，仍可导出。置顶和仍有效的休眠记录会保留。此操作不可撤销，继续吗？');
         if (confirmed) {
             const res = purgeArchivedMemories();
             if (res.success) {
-                window.toastr?.success?.(`已清理 ${res.removed} 条终态记忆 (剩余 ${res.remaining} 条)`, '持续记忆');
+                window.toastr?.success?.('已删除 ' + res.removed + ' 条，保留历史关联 ' + res.tombstoned + ' 条', '持续记忆');
             }
         }
     });
@@ -1831,9 +1841,11 @@ function bindPanelEvents(container) {
         const file = e.target.files?.[0];
         if (!file) return;
 
+        const current = watchSession(getContext());
         const reader = new FileReader();
         reader.onload = (event) => {
             try {
+                if (!current()) throw new Error('会话已切换，请重新导入');
                 const parsed = JSON.parse(event.target.result);
                 const res = importMemoryData(parsed, 'merge');
                 let msg = `成功导入 ${res.count} 条新记忆 (当前总数: ${res.total})`;

@@ -1,5 +1,5 @@
 /**
- * 语义检索与向量基建核心模块 (v0.1.59)
+ * 语义检索与向量基建核心模块 (v0.1.60)
  * 
  * 核心能力：
  * 1. 向量数学运算：高精度余弦相似度计算与 L2 归一化，具备零模长、维度不符与异常数据防御。
@@ -257,9 +257,16 @@ export async function fetchApiEmbedding(texts, options = {}) {
                 throw new Error('Embedding API 返回数据格式缺失 data 数组');
             }
 
-            // 按 index 排序确保对应顺序
-            const sorted = [...data.data].sort((a, b) => (a.index || 0) - (b.index || 0));
-            return sorted.map(item => item.embedding);
+            // Never shift later embeddings onto earlier records if an index is missing.
+            const ordered = Array(inputTexts.length);
+            for (const [i, item] of data.data.entries()) {
+                const index = item.index ?? i;
+                if (!Number.isInteger(index) || index < 0 || index >= ordered.length || index in ordered) {
+                    throw new Error('向量响应索引无效');
+                }
+                ordered[index] = item.embedding;
+            }
+            return ordered;
         } catch (err) {
             lastError = err;
             if (err.name === 'AbortError') {
@@ -325,17 +332,52 @@ export function syncEnsureLocalEmbedding(mem) {
     mem.embedding = generateLocalEmbedding(text);
     mem.embedding_hash = currentHash;
     mem.embedding_provider = 'local';
+    delete mem.embedding_model_key;
     return true;
 }
 
 /**
  * 批量为记忆库建立/更新向量索引 (同步/异步双通道)
  */
+export function embeddingModelKey(settings) {
+    return hashString(JSON.stringify([settings.embeddingApiUrl || settings.customApiUrl,
+        settings.embeddingModel || 'text-embedding-3-small']));
+}
+
+// Network retrieval is opt-in. If the model, dimensions or text changed,
+// compare the local pair instead of mixing unrelated embedding spaces.
+export async function fetchQueryEmbedding(queryText, settings) {
+    if (settings.embeddingProvider !== 'custom_api' || settings.externalQueryEnabled !== true ||
+        settings.semanticRetrievalEnabled === false || !queryText) return null;
+    const key = embeddingModelKey(settings);
+    const [vector] = await fetchApiEmbedding([queryText], {
+        apiUrl: settings.embeddingApiUrl || settings.customApiUrl,
+        apiKey: settings.embeddingApiKey || settings.customApiKey,
+        model: settings.embeddingModel || 'text-embedding-3-small',
+        timeoutMs: 4500, maxRetries: 0
+    });
+    return Array.isArray(vector) && vector.length && vector.every(Number.isFinite)
+        ? { key, vector, queryText } : null;
+}
+
+function semanticSimilarity(mem, query) {
+    const remote = query.external;
+    if (mem.embedding_provider === 'custom_api' && remote?.key && mem.embedding_model_key === remote.key &&
+        mem.embedding?.length === remote.vector?.length && !isEmbeddingDirty(mem, 'custom_api')) {
+        return cosineSimilarity(remote.vector, mem.embedding);
+    }
+    const vec = mem.embedding_provider !== 'custom_api' && Array.isArray(mem.embedding) &&
+        mem.embedding.length === query.queryVector.length ? mem.embedding : getLocalFallbackVector(mem);
+    return cosineSimilarity(query.queryVector, vec);
+}
+
 export async function reindexMemories(memories, settings = {}, onProgress = null) {
     if (!Array.isArray(memories)) return { total: 0, updated: 0 };
 
     const provider = settings.embeddingProvider || 'local';
-    const dirtyList = memories.filter(m => isEmbeddingDirty(m, provider));
+    const modelKey = embeddingModelKey(settings);
+    const dirtyList = memories.filter(m => isEmbeddingDirty(m, provider) ||
+        (provider === 'custom_api' && m.embedding_model_key !== modelKey));
 
     if (dirtyList.length === 0) {
         return { total: memories.length, updated: 0 };
@@ -370,6 +412,7 @@ export async function reindexMemories(memories, settings = {}, onProgress = null
         const BATCH_SIZE = 16;
         for (let i = 0; i < dirtyList.length; i += BATCH_SIZE) {
             const chunk = dirtyList.slice(i, i + BATCH_SIZE);
+            if (settings.isCurrent && !settings.isCurrent()) throw new Error('会话或记忆已变化，已停止索引');
             const texts = chunk.map(m => getMemoryEmbeddingText(m));
 
             try {
@@ -382,10 +425,12 @@ export async function reindexMemories(memories, settings = {}, onProgress = null
                 });
                 for (let j = 0; j < chunk.length; j++) {
                     const m = chunk[j];
-                    if (Array.isArray(vectors[j])) {
+                    if (getMemoryEmbeddingText(m) !== texts[j]) continue;
+                    if (Array.isArray(vectors[j]) && vectors[j].length > 0 && vectors[j].every(Number.isFinite)) {
                         m.embedding = vectors[j];
                         m.embedding_hash = computeMemoryEmbeddingHash(m);
                         m.embedding_provider = 'custom_api';
+                        m.embedding_model_key = modelKey;
                         updatedCount++;
                     } else {
                         // 单条降级
@@ -529,14 +574,7 @@ export function calculateHybridMemoryScore(mem, queryContext, settings = {}) {
     // ─────────────────────────────────────────────
     // 2. 向量语义打分 (Dense Semantic Cosine Similarity)
     // ─────────────────────────────────────────────
-    let semanticScore = 0;
-    if (Array.isArray(mem.embedding) && mem.embedding.length === queryVector.length) {
-        semanticScore = cosineSimilarity(queryVector, mem.embedding);
-    } else {
-        // 维度不一致 (外部 API 向量) 或缺失向量：实时回退到本地向量空间
-        const localVec = getLocalFallbackVector(mem);
-        semanticScore = cosineSimilarity(queryVector, localVec);
-    }
+    const semanticScore = semanticSimilarity(mem, queryContext);
 
     const threshold = typeof settings.semanticThreshold === 'number'
         ? settings.semanticThreshold
@@ -740,12 +778,7 @@ export function calculateRawSemanticScore(mem, queryContext) {
     const queryVector = queryContext?.queryVector;
     if (!queryVector || !Array.isArray(queryVector)) return 0;
 
-    if (Array.isArray(mem.embedding) && mem.embedding.length === queryVector.length) {
-        return Number(cosineSimilarity(queryVector, mem.embedding).toFixed(4));
-    }
-    // 维度不一致 (外部 API 向量) 或缺失向量：回退到同维度的本地向量空间
-    const localVec = getLocalFallbackVector(mem);
-    return Number(cosineSimilarity(queryVector, localVec).toFixed(4));
+    return Number(semanticSimilarity(mem, queryContext).toFixed(4));
 }
 
 /**
@@ -868,7 +901,7 @@ export function rankCandidatesWithRRF(candidates, queryContext, settings = {}, k
         : (settings.filterZeroScores !== false && settings.includeZeroScores !== true);
 
     // 1. 稠密语义通道打分与排序
-    const semanticScored = validItems.map(item => ({
+    const semanticScored = settings.semanticRetrievalEnabled === false ? [] : validItems.map(item => ({
         ...item,
         score: calculateRawSemanticScore(item.mem, queryContext)
     }));
@@ -908,8 +941,9 @@ export function rankCandidatesWithRRF(candidates, queryContext, settings = {}, k
     const semanticScoreMap = new Map(semanticScored.map(s => [s.id, s.score]));
     const lexicalScoreMap = new Map(lexicalScored.map(s => [s.id, s.score]));
 
+    const originals = new Map(validItems.map(item => [item.id, item]));
     return fused.map(f => {
-        const original = validItems.find(it => it.id === f.id);
+        const original = originals.get(f.id);
         const mem = original ? original.mem : (f.item.mem || f.item);
         return {
             id: f.id,

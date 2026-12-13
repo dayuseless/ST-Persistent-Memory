@@ -1,5 +1,5 @@
 /**
- * 持续记忆访问控制与统一数据准入判定层 (Unified ACL & Ingestion Gate, v0.1.59)
+ * 持续记忆访问控制与统一数据准入判定层 (Unified ACL & Ingestion Gate, v0.1.60)
  *
  * 核心设计纪律：
  * 1. 权责解耦：AI 负责提出记忆变更建议，ACL 负责验证变更合法性，状态引擎负责执行状态落盘。
@@ -843,6 +843,18 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
     const rosterList = Array.from(getContextParticipants(resolveOptionsContext(options)) || []);
     const effectiveScene = buildEffectiveScene(sceneChars, options);
     const canonicalDict = Array.from(new Set([...(effectiveScene || []), ...rosterList]));
+    // Distinct exact names are never aliases. Resolve abbreviations only
+    // against an unambiguous roster, not by raw substring membership.
+    const samePerson = (a, b) => {
+        if (normalizeName(a) === normalizeName(b)) return true;
+        const left = resolveCanonicalParticipant(a, rosterList, options);
+        const right = resolveCanonicalParticipant(b, rosterList, options);
+        if (left && right) return left === right;
+        if (resolveOptionsContext(options)?.groupId) return false;
+        const ca = resolveCanonicalParticipant(a, canonicalDict, options);
+        const cb = resolveCanonicalParticipant(b, canonicalDict, options);
+        return Boolean(ca && cb && ca === cb);
+    };
 
     const requireInScene = options.requireInScene !== false;
 
@@ -879,13 +891,7 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
     //    否则一旦场景名单没写卡角色，该聊所有 character/shared 记忆都会静默失效（等价于"记忆不存在"）。
     //    群聊不做豁免，仍按场景名单 + disabled_members 严判。
     if (requireInScene && effectiveScene !== null && !isCoreParticipant(trimmedRecipient, options)) {
-        const isInScene = effectiveScene.some(sc => {
-            if (sc === trimmedRecipient) return true;
-            if (sc.toLowerCase() === trimmedRecipient.toLowerCase()) return true;
-            if (sc.length >= 2 && trimmedRecipient.toLowerCase().includes(sc.toLowerCase())) return true;
-            if (trimmedRecipient.length >= 2 && sc.toLowerCase().includes(trimmedRecipient.toLowerCase())) return true;
-            return false;
-        });
+        const isInScene = effectiveScene.some(sc => samePerson(sc, trimmedRecipient));
         if (!isInScene) {
             return {
                 allowed: false,
@@ -901,16 +907,7 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
         if (!char) {
             return { allowed: false, reason: '角色私密记忆缺失归属角色', scope };
         }
-        const isMatch = char === trimmedRecipient
-            || char.toLowerCase() === trimmedRecipient.toLowerCase()
-            || (canonicalDict.length > 0 && (() => {
-                // P0 修复：双方都解析失败时不得因 undefined === undefined 而误判为同一角色
-                const canonChar = resolveCanonicalParticipant(char, canonicalDict, options);
-                const canonRec = resolveCanonicalParticipant(trimmedRecipient, canonicalDict, options);
-                return Boolean(canonChar && canonRec && canonChar === canonRec);
-            })())
-            || (char.length >= 2 && trimmedRecipient.toLowerCase().includes(char.toLowerCase()))
-            || (trimmedRecipient.length >= 2 && char.toLowerCase().includes(trimmedRecipient.toLowerCase()));
+        const isMatch = samePerson(char, trimmedRecipient);
 
         if (!isMatch) {
             return {
@@ -937,13 +934,7 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
             return { allowed: false, reason: '共享机密记忆缺少知情者名单', scope };
         }
 
-        const isRecipientKnown = knownList.some(k => {
-            if (k === trimmedRecipient) return true;
-            if (k.toLowerCase() === trimmedRecipient.toLowerCase()) return true;
-            if (k.length >= 2 && trimmedRecipient.toLowerCase().includes(k.toLowerCase())) return true;
-            if (trimmedRecipient.length >= 2 && k.toLowerCase().includes(trimmedRecipient.toLowerCase())) return true;
-            return false;
-        });
+        const isRecipientKnown = knownList.some(k => samePerson(k, trimmedRecipient));
 
         if (!isRecipientKnown) {
             return {
@@ -958,12 +949,7 @@ export function canRecipientAccessMemory(memory, recipient, inSceneCharacters = 
         let outsidersInScene = [];
         if (sceneChars !== null && sceneChars.length > 0) {
             const userName = typeof options.userName === 'string' ? options.userName.trim() : '';
-            const isKnown = (outsider) => knownList.some(k => {
-                if (k === outsider || k.toLowerCase() === outsider.toLowerCase()) return true;
-                if (k.length >= 2 && outsider.toLowerCase().includes(k.toLowerCase())) return true;
-                if (outsider.length >= 2 && k.toLowerCase().includes(outsider.toLowerCase())) return true;
-                return false;
-            });
+            const isKnown = outsider => knownList.some(k => samePerson(k, outsider));
             outsidersInScene = sceneChars.filter(k => k && k !== userName && !isKnown(k));
             if (outsidersInScene.length > 0) {
                 extraWarning = ` [保密提示: 现场存在不知情者 ${outsidersInScene.join(', ')}，当前角色切勿透露此秘密]`;

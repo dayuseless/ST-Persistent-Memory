@@ -1,10 +1,10 @@
 /**
- * 记忆状态管理器 (v0.1.59)
+ * 记忆状态管理器 (v0.1.60)
  * 严格落实 state_revision 状态修订号、L0 三态 PATCH 语义、真正原子回滚事务、统一ACL判定层介入、数据准入流水线、世界书升格溯源、知情集合隔离、世界书解耦、现场状态时光机解耦 (src/scene.js) 与数据迁移/导入导出解耦 (src/migration.js)
  */
 
 import { MODULE_NAME, EXTENSION_VERSION, DEFAULT_SETTINGS, DEFAULT_STATE, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_TYPES, MEMORY_SCOPE } from './config.js';
-import { syncEnsureLocalEmbedding, reindexMemories } from './semantic.js';
+import { syncEnsureLocalEmbedding, reindexMemories, embeddingModelKey } from './semantic.js';
 import { getContextParticipants, validateMemoryAcl, normalizeAndValidateMemory, checkAclEscalation, recordAclAudit, canRecipientAccessMemory } from './acl.js';
 import {
     sanitizeLorebookRef,
@@ -52,6 +52,8 @@ export {
     importMemoryDataPackage
 };
 
+import { resetSession, sessionKey, watchSession } from './session.js';
+
 let stateCache = null;
 const stateCacheMap = new Map();
 let currentLoadedChatId = null;
@@ -71,12 +73,17 @@ function getContext() {
     return window.SillyTavern?.getContext?.() ?? null;
 }
 
-export function getCurrentChatId(c) {
-    if (!c) return 'default';
-    return String(c.chatId || (c.characterId !== undefined ? `char_${c.characterId}` : 'default'));
+export const getCurrentChatId = sessionKey;
+
+function rememberState(id) {
+    stateCacheMap.delete(id);
+    stateCacheMap.set(id, stateCache);
+    if (stateCacheMap.size > 8) stateCacheMap.delete(stateCacheMap.keys().next().value);
 }
 
 export function clearStateCache() {
+    resetSession();
+    contentDirty = false;
     stateCache = null;
     stateCacheMap.clear();
     currentLoadedChatId = null;
@@ -105,9 +112,9 @@ function persistCurrentStateInternal() {
     const chatId = getCurrentChatId(c);
     const metadata = c?.chatMetadata ?? c?.chat_metadata;
     if (!stateCache) return false;
+    if (currentLoadedChatId !== chatId) throw new Error('会话已切换，拒绝写入过期状态');
 
     // 每次实际落盘增加修订版本号 (容灾自愈与落盘频次核验使用)。
-    const prevContentDirty = contentDirty;
     stateCache.state_revision = (stateCache.state_revision || 0) + 1;
     // 内容修订号 (content_revision) 仅在内容真实变更时递增；检索书签类写入不参与并发一致性核验。
     if (contentDirty) {
@@ -118,28 +125,26 @@ function persistCurrentStateInternal() {
     let hostSuccess = false;
     let localSuccess = false;
     const failureErrors = [];
-    const prevMetadataSnapshot = (metadata && metadata[MODULE_NAME])
-        ? JSON.parse(JSON.stringify(metadata[MODULE_NAME]))
-        : (metadata ? metadata[MODULE_NAME] : undefined);
-
+    const prevMetadataSnapshot = metadata?.[MODULE_NAME];
     if (metadata) {
-        metadata[MODULE_NAME] = stateCache;
-        if (typeof c?.saveMetadata === 'function') {
-            try {
-                c.saveMetadata();
-                hostSuccess = true;
-            } catch (err) {
-                failureErrors.push(`saveMetadata: ${err.message || err}`);
+        // Keep the last published state detached from future in-place edits.
+        metadata[MODULE_NAME] = safeClone(stateCache);
+        try {
+            const save = c.saveMetadata ?? c.saveMetadataDebounced;
+            if (typeof save !== 'function') throw new Error('宿主没有提供保存接口');
+            const pending = save.call(c);
+            if (pending === false || pending?.ok === false) throw new Error('宿主拒绝保存');
+            if (pending?.then) {
+                Promise.resolve(pending).then(status => {
+                    if (status === false || status?.ok === false) throw new Error('宿主拒绝保存');
+                }).catch(error => {
+                    console.error('[持续记忆] 宿主异步保存失败', error);
+                    window.toastr?.error?.(localSuccess ? '宿主保存失败，已保留本地备份' : '宿主和本地备份均保存失败，请立即导出记忆');
+                });
             }
-        } else if (typeof c?.saveMetadataDebounced === 'function') {
-            try {
-                c.saveMetadataDebounced();
-                hostSuccess = true;
-            } catch (err) {
-                failureErrors.push(`saveMetadataDebounced: ${err.message || err}`);
-            }
-        } else {
-            hostSuccess = true;
+            hostSuccess = true; // accepted by host, not a disk acknowledgement
+        } catch (err) {
+            failureErrors.push('saveMetadata: ' + (err.message || err));
         }
     }
 
@@ -165,19 +170,19 @@ function persistCurrentStateInternal() {
         }
         const detail = failureErrors.length > 0 ? ` (${failureErrors.join('; ')})` : '';
         // 落盘彻底失败时回滚脏标记，交由 batchUpdate 的完整回滚统一复位
-        contentDirty = prevContentDirty;
+        contentDirty = false;
+        if (!isBatchUpdating && prevMetadataSnapshot) {
+            stateCache = safeClone(prevMetadataSnapshot);
+            rememberState(chatId);
+        }
         throw new Error(`[${MODULE_NAME}] 持久化存储彻底失败: 宿主元数据与本地存储均无法写入${detail}`);
     }
 
-    stateCacheMap.set(chatId, stateCache);
-    // 会话缓存上限：仅保留最近 8 个会话的完整快照，防止长线切换导致内存持续膨胀
-    if (stateCacheMap.size > 8) {
-        for (const key of stateCacheMap.keys()) {
-            if (stateCacheMap.size <= 8) break;
-            if (key === chatId) continue;
-            stateCacheMap.delete(key);
-        }
+    if (failureErrors.length) {
+        console.warn('[持续记忆] 部分保存失败', failureErrors);
+        window.toastr?.warning?.(localSuccess ? '宿主保存失败，已保留本地备份' : '本地备份失败，请检查酒馆保存状态');
     }
+    rememberState(chatId);
     currentLoadedChatId = chatId;
 
     notifyChange();
@@ -192,6 +197,7 @@ export function batchUpdate(fn) {
     if (isBatchUpdating) {
         return fn();
     }
+    const originalDirty = contentDirty;
     isBatchUpdating = true;
     const c = getContext();
     const activeChatId = getCurrentChatId(c);
@@ -199,14 +205,15 @@ export function batchUpdate(fn) {
 
     // 事务开始前完整保留内存状态指针、内容深拷贝、映射表条目与宿主元数据快照
     const hadOrigStateCache = stateCache !== null;
-    const origStateCache = hadOrigStateCache ? JSON.parse(JSON.stringify(stateCache)) : null;
+    const origStateCache = hadOrigStateCache ? safeClone(stateCache) : null;
     const origLoadedChatId = currentLoadedChatId;
 
     const hadOrigMapEntry = stateCacheMap.has(activeChatId);
-    const origMapEntry = hadOrigMapEntry ? JSON.parse(JSON.stringify(stateCacheMap.get(activeChatId))) : null;
+    const origMapEntry = stateCacheMap.get(activeChatId) === stateCache
+        ? origStateCache : safeClone(stateCacheMap.get(activeChatId));
 
     const hadOrigHostMetadata = Boolean(metadata && metadata[MODULE_NAME] !== undefined);
-    const origHostMetadataEntry = hadOrigHostMetadata ? JSON.parse(JSON.stringify(metadata[MODULE_NAME])) : undefined;
+    const origHostMetadataEntry = hadOrigHostMetadata ? metadata[MODULE_NAME] : undefined;
 
     try {
         const result = fn();
@@ -215,7 +222,7 @@ export function batchUpdate(fn) {
         persistCurrentStateInternal();
         return result;
     } catch (err) {
-        // 异常回滚内存状态，阻止脏数据持久化
+        contentDirty = originalDirty;
         console.error(`[${MODULE_NAME}] [Transaction Rollback] 批量更新发生异常，执行状态完整回滚:`, err);
 
         // 1. 恢复当前内存状态指针与内容 (P1 闭环：冷启动/空缓存时彻底重置为 null，杜绝脏缓存驻留)
@@ -236,7 +243,7 @@ export function batchUpdate(fn) {
         // 3. 恢复宿主元数据引用与内容
         if (metadata) {
             if (hadOrigHostMetadata) {
-                metadata[MODULE_NAME] = JSON.parse(JSON.stringify(origHostMetadataEntry));
+                metadata[MODULE_NAME] = origHostMetadataEntry;
             } else {
                 delete metadata[MODULE_NAME];
             }
@@ -267,6 +274,7 @@ function getSanitizedSettingsForBackup(settings) {
     const safe = Object.assign({}, settings);
     delete safe.customApiKey;
     delete safe.embeddingApiKey;
+    delete safe.externalQueryEnabled;
     return safe;
 }
 
@@ -315,7 +323,8 @@ export function getSettings() {
             const raw = localStorage.getItem('ST_PM_SETTINGS_BACKUP');
             if (raw) {
                 restored = JSON.parse(raw);
-                if (restored && (restored.customApiKey || restored.embeddingApiKey)) {
+                if (restored && (restored.customApiKey || restored.embeddingApiKey || restored.externalQueryEnabled)) {
+                    delete restored.externalQueryEnabled;
                     delete restored.customApiKey;
                     delete restored.embeddingApiKey;
                     localStorage.setItem('ST_PM_SETTINGS_BACKUP', JSON.stringify(restored));
@@ -420,17 +429,25 @@ export function saveSettingsImmediately() {
  * 初始化或加载当前聊天的记忆状态 (支持 5 级容灾恢复与本地备份自愈策略)
  */
 export function loadCurrentState() {
+    resetSession();
+    contentDirty = false;
     const c = getContext();
     const chatId = getCurrentChatId(c);
     const metadata = c?.chatMetadata ?? c?.chat_metadata;
 
-    // 读取本地容灾备份
+    // Never restore by filename alone when the host has a real owner identity.
+    // An older device can have a newer filename-only copy. Leave it intact.
     let localBackup = null;
     if (typeof localStorage !== 'undefined' && chatId) {
         try {
             const raw = localStorage.getItem('ST_PM_STATE_BACKUP_' + chatId);
             if (raw) {
                 localBackup = JSON.parse(raw);
+            } else if (c?.chatId && chatId !== c.chatId) {
+                const legacy = JSON.parse(localStorage.getItem('ST_PM_STATE_BACKUP_' + c.chatId) || 'null');
+                if (Number(legacy?.state_revision) > (Number(metadata?.[MODULE_NAME]?.state_revision) || 0)) {
+                    window.toastr?.warning?.('检测到同名旧版备份，归属无法确认，已保留且未自动恢复。请先核对宿主存档。', '持续记忆', { preventDuplicates: true });
+                }
             }
         } catch (e) {
             console.warn(`[${MODULE_NAME}] 读取本地容灾备份失败:`, e);
@@ -457,7 +474,7 @@ export function loadCurrentState() {
         } else {
             stateCache = JSON.parse(JSON.stringify(DEFAULT_STATE));
         }
-        stateCacheMap.set(chatId, stateCache);
+        rememberState(chatId);
         currentLoadedChatId = chatId;
         return stateCache;
     }
@@ -492,7 +509,7 @@ export function loadCurrentState() {
     // 宿主元数据为权威源，保持宿主数据
 
     stateCache = migrateLegacyState(metadata[MODULE_NAME], DEFAULT_STATE, c);
-    stateCacheMap.set(chatId, stateCache);
+    rememberState(chatId);
     currentLoadedChatId = chatId;
     notifyChange();
     return stateCache;
@@ -510,7 +527,10 @@ export function getState() {
     const activeChatId = getCurrentChatId(c);
     if (!stateCache || currentLoadedChatId !== activeChatId) {
         if (stateCacheMap.has(activeChatId)) {
+            resetSession();
+            contentDirty = false;
             stateCache = stateCacheMap.get(activeChatId);
+            rememberState(activeChatId);
             currentLoadedChatId = activeChatId;
             return stateCache;
         }
@@ -727,7 +747,7 @@ export function addMemory(item, options = {}) {
         participants: options.participants !== undefined ? options.participants : getContextParticipants(c, s),
         source: options.source || 'add_memory',
         context: c,
-        maxContentLen: options.maxContentLen,
+        maxContentLen: options.maxContentLen ?? 400,
         bypassAcl: options.bypassAcl
     });
 
@@ -773,10 +793,12 @@ export function addMemory(item, options = {}) {
 
     const itemHasNegation = hasNegationWord(content);
 
-    // 尝试寻找完全等价或极度吻合的条目进行融合
+    const exactOnly = getSettings().activeGameplayPreset === 'mystery_detective';
+    const numbers = text => JSON.stringify(text.match(/\d+(?:\.\d+)?/g) || []);
     for (const existing of s.memories) {
         // 规则 1：类型不一致绝对不合并
-        if (existing.type !== targetType) continue;
+        if (existing.type !== targetType || candidate.supersedes?.includes(existing.id)) continue;
+        if (content !== existing.content && (exactOnly || numbers(existing.content) !== numbers(content))) continue;
 
         // 规则 2：知情范围或目标角色不一致绝对不合并 (防串戏)
         if (existing.scope !== targetScope || (existing.character || '') !== targetChar) {
@@ -830,6 +852,11 @@ export function addMemory(item, options = {}) {
             existing.last_activated_floor = currentFloor;
             existing.updated_at = new Date().toISOString();
 
+            if (candidate.consolidated_from?.length) {
+                existing.consolidated_from = [...new Set([...(existing.consolidated_from || []),
+                    ...candidate.consolidated_from])].filter(id => id !== existing.id);
+            }
+            syncEnsureLocalEmbedding(existing);
             markContentDirty();
             // 融合条目同样可以承担"取代"职责：把被声明的旧条目接到这条既有条目上
             const linkedOnMerge = linkSupersedes(s, existing.id, candidate.supersedes);
@@ -939,7 +966,11 @@ export function updateMemory(id, patch) {
     if (patch.lorebook_ref !== undefined) {
         updated.lorebook_ref = sanitizeLorebookRef(patch.lorebook_ref);
     }
-
+    if (updated.content !== current.content ||
+        (patch.lorebook_ref !== undefined && JSON.stringify(updated.lorebook_ref) !== JSON.stringify(current.lorebook_ref))) {
+        updated.synced_to_world_info = false;
+        updated.synced_at = null;
+    }
     if (patch.synced_to_world_info !== undefined) {
         updated.synced_to_world_info = Boolean(patch.synced_to_world_info);
     }
@@ -989,9 +1020,11 @@ export function exportMemoryData() {
  * 支持策略：'merge' (合并去重) | 'replace' (全量覆盖)
  */
 export function importMemoryData(data, strategy = 'merge') {
-    // 导入必然改写记忆内容，先置脏以确保同事务落盘时推进内容修订号
-    markContentDirty();
-    return importMemoryDataPackage(data, strategy, getState(), batchUpdate, getContext());
+    return batchUpdate(() => {
+        const result = importMemoryDataPackage(data, strategy, getState(), null, getContext());
+        markContentDirty();
+        return result;
+    });
 }
 
 export function deleteMemory(id) {
@@ -1217,6 +1250,7 @@ export function cycleMemoryStatus(id) {
         }
     }
 
+    markContentDirty();
     saveCurrentState();
 }
 
@@ -1231,6 +1265,8 @@ export function cycleMemoryType(id) {
     item.type = types[nextIdx];
     item.updated_at = new Date().toISOString();
 
+    syncEnsureLocalEmbedding(item);
+    markContentDirty();
     saveCurrentState();
 }
 
@@ -1239,18 +1275,32 @@ export function cycleMemoryType(id) {
  */
 export async function reindexAllMemories(force = false, onProgress = null) {
     const s = getState();
-    const settings = getSettings();
+    const current = watchSession(getContext());
+    const revision = s.content_revision;
+    const settings = { ...getSettings() };
+    const isCurrent = () => {
+        if (!current() || getState() !== s || s.content_revision !== revision) return false;
+        const now = getSettings();
+        return now.enabled === settings.enabled && now.embeddingProvider === settings.embeddingProvider &&
+            embeddingModelKey(now) === embeddingModelKey(settings);
+    };
+    settings.isCurrent = isCurrent;
+    const draft = safeClone(s.memories);
     if (force) {
-        for (const m of s.memories) {
-            m.embedding = null;
-            m.embedding_hash = null;
-            m.embedding_provider = null;
-        }
+        for (const m of draft) m.embedding = null;
     }
-    const result = await reindexMemories(s.memories, settings, onProgress);
+    const result = await reindexMemories(draft, settings, onProgress);
+    if (!isCurrent()) throw new Error('会话或记忆已变化，请在原会话重新索引');
     if (result.updated > 0) {
-        saveCurrentState();
+        batchUpdate(() => {
+            for (const [i, m] of draft.entries()) {
+                const { embedding, embedding_hash, embedding_provider, embedding_model_key } = m;
+                Object.assign(s.memories[i], { embedding, embedding_hash, embedding_provider, embedding_model_key });
+            }
+        });
     }
+    result.fallback = settings.embeddingProvider === 'custom_api'
+        ? draft.filter(m => m.embedding_provider !== 'custom_api').length : 0;
     return result;
 }
 

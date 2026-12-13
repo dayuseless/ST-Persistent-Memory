@@ -1,6 +1,6 @@
 # SillyTavern 持续记忆插件 (ST-Persistent-Memory)
 
-[![Version](https://img.shields.io/badge/version-v0.1.59-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
+[![Version](https://img.shields.io/badge/version-v0.1.60-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.12.0+-purple.svg)](https://github.com/SillyTavern/SillyTavern)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -119,7 +119,7 @@
 
 ### 方式二：手动离线包安装
 
-1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.59.zip`。
+1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.60.zip`。
 2. 解压到 SillyTavern 的扩展目录中：
    ```text
    SillyTavern/public/scripts/extensions/third-party/ST-Persistent-Memory/
@@ -255,6 +255,13 @@ node test/test-matrix.mjs
 ---
 
 ## 📝 版本历史
+
+### v0.1.60（本地候选，195 项测试）
+
+- 切换聊天或编辑摘要范围内的消息后，旧请求不再回写；仅追加消息不影响原范围。
+- 调整摘要窗口重叠、长消息预算和连续用户消息的游标推进。
+- 区分宿主受理与持久化确认，完善世界书写回失败时的状态处理。
+- 新增 T191–T196。隔离宿主验证了会话切换、重启读回和已有世界书条目的写回与失败重试，未使用真实模型。
 
 ### v0.1.59 (修复群聊权威名单越权、SDK 设置写入契约、测试文档口径；189 项测试)
 

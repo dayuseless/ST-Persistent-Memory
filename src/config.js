@@ -1,8 +1,8 @@
 /**
- * 持续记忆插件配置与常量定义 (v0.1.59)
+ * 持续记忆插件配置与常量定义 (v0.1.60)
  */
 
-export const EXTENSION_VERSION = '0.1.59';
+export const EXTENSION_VERSION = '0.1.60';
 export const MODULE_NAME = 'st_persistent_memory';
 export const INJECT_KEY = 'PERSISTENT_MEMORY_INJECT';
 
@@ -113,6 +113,7 @@ export const DEFAULT_SETTINGS = {
 
     // 独立提炼 API (自定义兼容 OpenAI 格式，彻底隔离主会话与历史思维链)
     useCustomApi: false,       // 是否启用独立提取 API
+    allowMainModelFallback: true, // 保留旧版的故障回退策略，可在高级设置中关闭
     customApiUrl: '',          // 自定义 Base URL (例如 https://api.openai.com/v1 或 http://localhost:11434/v1)
     customApiKey: '',          // 自定义 API Key
     customApiModel: 'gpt-4o-mini', // 自定义提炼模型名称 (如 gpt-4o-mini, deepseek-chat, qwen-turbo 等)
@@ -128,6 +129,7 @@ export const DEFAULT_SETTINGS = {
 
     // 语义检索基建配置 (Semantic Retrieval Infrastructure)
     semanticRetrievalEnabled: true,       // 是否启用语义向量与混合检索
+    externalQueryEnabled: false,          // 外部索引不自动授权发送近期消息
     retrievalFusionMethod: 'linear',      // 检索融合算法: 'linear' (经典加权混合) | 'rrf' (工业级倒数排名融合，推荐)
     rrfK: 60,                             // RRF 平滑阻尼系数 (默认 60)
     embeddingProvider: 'local',           // 'local' (内置轻量向量引擎) | 'custom_api' (OpenAI 兼容端点) | 'disabled'
@@ -166,6 +168,7 @@ export const DEFAULT_STATE = {
     memories: [],
     turn_count: 0,
     last_digest_floor: 0,
+    last_digest_message: 0,
     last_digest_time: '',
     last_digest_summary: '尚未执行提炼',
     // 提炼准入诊断：记录最近一轮被判据的条目与被降级的条目，避免"静默零沉淀"无从排查

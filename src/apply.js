@@ -5,7 +5,7 @@
  * 2. 提炼候选活跃记忆场景化过滤 (filterMemoriesForDigest)
  * 3. 提炼/伴随结构化数据原子写回与生命周期流转 (applyExtractedData)
  *
- * @version 0.1.59
+ * @version 0.1.60
  */
 
 import { MODULE_NAME, MEMORY_LIFECYCLE, MEMORY_SCOPE } from './config.js';
@@ -134,7 +134,11 @@ export function extractAndApplySyncTag(rawText) {
     if (payload) {
         // P2 修复：将合法伴随数据入库与 last_sync_error 清除纳入同一原子事务，确保清除操作立即落盘并持久化
         const summary = batchUpdate(() => {
-            const res = applyExtractedData(payload);
+            const turn = getContext()?.chat?.filter(m => !m.is_user).length ?? 0;
+            const res = applyExtractedData(payload, turn);
+            state.turn_count = turn;
+            state.last_digest_rejections = payload.rejections || [];
+            state.last_digest_downgrades = payload.downgrades || [];
             state.last_sync_error = null;
             return res;
         });

@@ -1,5 +1,5 @@
 /**
- * 持续记忆数据模式校验与防线准入网关 (Schema Validation & Defense Gate, v0.1.59)
+ * 持续记忆数据模式校验与防线准入网关 (Schema Validation & Defense Gate, v0.1.60)
  * 职责：
  * 1. 结构完整性校验与拒绝型门禁拦截 (validateExtractedPayload)
  * 2. 宏观长程归并产物 Schema 与 ACL 边界守卫 (validateConsolidatedPayload)
@@ -243,11 +243,12 @@ export function validateExtractedPayload(raw, currentMemories = [], allowedParti
                 lifecycle: up.lifecycle
             });
         }
-    } else if (Array.isArray(target.resolved_memory_ids)) {
+    }
+    if (Array.isArray(target.resolved_memory_ids)) {
         // 向后兼容旧格式
         for (const id of target.resolved_memory_ids) {
             const trimmed = String(id || '').trim();
-            if (existingIds.has(trimmed)) {
+            if (existingIds.has(trimmed) && !validated.lifecycle_updates.some(up => up.id === trimmed)) {
                 validated.lifecycle_updates.push({
                     id: trimmed,
                     lifecycle: MEMORY_LIFECYCLE.COMPLETED

@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 聊天框原生快捷斜杠指令 (Slash Commands, v0.1.59)
+ * ST-Persistent-Memory - 聊天框原生快捷斜杠指令 (Slash Commands, v0.1.60)
  * 
  * 核心职责：
  * 1. 消除频繁切出 HUD 面板的交互阻力，支持用户直接在聊天输入框以自然快捷指令操作记忆系统。
@@ -12,7 +12,7 @@
  */
 
 import { MODULE_NAME, MEMORY_TYPES, MEMORY_STATUS, MEMORY_SCOPE, MEMORY_LIFECYCLE } from './config.js';
-import { addMemory, updateScene, getState, updateMemory, saveCurrentState } from './state.js';
+import { addMemory, updateScene, getState, updateMemory, batchUpdate } from './state.js';
 import { showInjectionInspectorModal } from './ui/modal.js';
 import { triggerAsyncDigest } from './extractor.js';
 import { GAMEPLAY_PRESETS, applyGameplayPreset } from './ui/common.js';
@@ -85,7 +85,12 @@ export function executeRememberCommand(argsText = '', namedArgs = {}) {
 
     const rawScope = String(namedArgs.scope || parsed.flags.scope || 'world').toLowerCase();
     const VALID_SCOPES = new Set(Object.values(MEMORY_SCOPE));
-    const targetScope = VALID_SCOPES.has(rawScope) ? rawScope : MEMORY_SCOPE.WORLD;
+    if (!VALID_SCOPES.has(rawScope)) {
+        const error = '未知的知情范围，请使用 world、character 或 shared';
+        window.toastr?.warning?.(error, '持续记忆');
+        return error;
+    }
+    const targetScope = rawScope;
 
     const character = namedArgs.character || parsed.flags.character || undefined;
     const rawKeys = namedArgs.keys || parsed.flags.keys || '';
@@ -204,13 +209,11 @@ export function executeForgetCommand(argsText = '', namedArgs = {}) {
             window.toastr?.warning?.(notFound, '持续记忆');
             return notFound;
         }
-        for (const m of matches) {
-            updateMemory(m.id, {
-                lifecycle: MEMORY_LIFECYCLE.REFUTED,
-                status: MEMORY_STATUS.ARCHIVED
-            });
-        }
-        saveCurrentState();
+        batchUpdate(() => {
+            for (const m of matches) {
+                updateMemory(m.id, { lifecycle: MEMORY_LIFECYCLE.REFUTED, status: MEMORY_STATUS.ARCHIVED });
+            }
+        });
         const msg = `[持续记忆] 已批量将 ${matches.length} 条匹配记忆标记为已证伪并归档 ("${target}")`;
         window.toastr?.success?.(msg, '持续记忆');
         return msg;
@@ -228,7 +231,6 @@ export function executeForgetCommand(argsText = '', namedArgs = {}) {
         lifecycle: MEMORY_LIFECYCLE.REFUTED,
         status: MEMORY_STATUS.ARCHIVED
     });
-    saveCurrentState();
 
     const msg = `[持续记忆] 记忆已标记为已证伪并归档: "${match.content}"`;
     window.toastr?.success?.(msg, '持续记忆');

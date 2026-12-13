@@ -1,5 +1,5 @@
 /**
- * 智能文本清洗与容错 JSON 解析模块 (v0.1.59)
+ * 智能文本清洗与容错 JSON 解析模块 (v0.1.60)
  * 专注于思考型大模型推理标签剥离 (DeepSeek-R1 / QwQ / Claude thinking)、Markdown 代码块提取、断尾修复与顶层对象安全解包
  */
 
@@ -93,7 +93,8 @@ export function isQuietDigestPayload(raw) {
     const hasSceneChanges = unwrapped.scene && typeof unwrapped.scene === 'object' && Object.keys(unwrapped.scene).length > 0;
 
     // 如果没有任何增量记忆或状态变更
-    if (!hasNewMemories && !hasLifecycleUpdates) {
+    const hasResolved = Array.isArray(unwrapped.resolved_memory_ids) && unwrapped.resolved_memory_ids.length > 0;
+    if (!hasNewMemories && !hasLifecycleUpdates && !hasSceneChanges && !hasResolved) {
         if (typeof unwrapped.summary === 'string' && unwrapped.summary.trim()) {
             return true;
         }
@@ -171,17 +172,15 @@ export function cleanAndParseJson(raw) {
     const lastBrace = candidate.lastIndexOf('}');
     const boundedText = lastBrace > 0 ? candidate.substring(0, lastBrace + 1) : candidate;
 
-    const cleanTrailingCommas = (str) => str.replace(/,\s*([}\]])/g, '$1');
+    const cleanTrailingCommas = str => str.replace(/"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])/g, token => token === ',' ? '' : token);
 
     // 尝试阶段 1: 直接标准解析
     try {
-        return JSON.parse(cleanTrailingCommas(boundedText));
+        return JSON.parse(boundedText);
     } catch (e1) {
         // 尝试阶段 2: 处理行内未转义换行符
         try {
-            const sanitized = boundedText
-                .replace(/(?:\r\n|\r|\n)/g, ' ')
-                .replace(/,\s*([}\]])/g, '$1');
+            const sanitized = cleanTrailingCommas(boundedText.replace(/(?:\r\n|\r|\n)/g, ' '));
             return JSON.parse(sanitized);
         } catch (e2) {
             // 尝试阶段 3: 执行断尾修复引擎 (解决 Token 耗尽导致的截断)

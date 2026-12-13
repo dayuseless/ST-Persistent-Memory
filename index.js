@@ -1,12 +1,14 @@
 /**
- * SillyTavern 插件入口: 持续记忆 (Persistent Memory) v0.1.59
+ * SillyTavern 插件入口: 持续记忆 (Persistent Memory) v0.1.60
  * 遵循现场快照 (L0 Resume) 与事件驱动记忆架构
  */
 
 import { MODULE_NAME, EXTENSION_VERSION } from './src/config.js';
 import { loadCurrentState, getSettings, getState, onStateChange } from './src/state.js';
-import { buildAndInjectMemoryPrompt } from './src/injector.js';
+import { buildAndInjectMemoryPrompt, injectForMessage } from './src/injector.js';
 import { extractAndApplySyncTag } from './src/apply.js';
+import { watchSession, messageVersion, sessionKey } from './src/session.js';
+import { SYNC_TAG_REGEX } from './src/prompt.js';
 import { triggerAsyncDigest } from './src/extractor.js';
 import { initUI } from './src/ui.js';
 import { createFloatingButton } from './src/ui/bubble.js';
@@ -132,6 +134,8 @@ async function init() {
     // 3. 监听切档与聊天载入事件
     const processedSyncMessages = new Set();
     const processedAsyncMessages = new Set();
+    let pendingDigest = null;
+    let previewGeneration = false;
 
     function markMessageProcessed(set, key, maxItems = 500) {
         set.add(key);
@@ -141,17 +145,16 @@ async function init() {
         }
     }
 
-    function getMessageFingerprint(context, mesid, msg) {
-        const chatId = context?.chatId || 'default';
-        const sendDate = msg?.send_date || '';
-        const textLen = typeof msg?.mes === 'string' ? msg.mes.length : 0;
-        return `${chatId}:${mesid}:${sendDate}:${textLen}`;
+    function getMessageFingerprint(context, id, message) {
+        return JSON.stringify([sessionKey(context), id, messageVersion(message)]);
     }
 
     const onChatReset = () => {
         console.log(`[${MODULE_NAME}] 会话切换/载入，对齐状态并更新提示词注入`);
         processedSyncMessages.clear();
         processedAsyncMessages.clear();
+        pendingDigest = null;
+        previewGeneration = false;
         loadCurrentState();
         renderStatusBar();
         if (getSettings().enabled) {
@@ -179,13 +182,23 @@ async function init() {
     };
 
     if (c.event_types.GENERATION_AFTER_COMMANDS) {
-        c.eventSource.on(c.event_types.GENERATION_AFTER_COMMANDS, () => ensurePromptInjected(false));
+        c.eventSource.on(c.event_types.GENERATION_AFTER_COMMANDS, (type, _options, dryRun) => {
+            previewGeneration = Boolean(dryRun);
+            if (previewGeneration) return buildAndInjectMemoryPrompt({ dryRun: true });
+            if (['continue', 'swipe', 'regenerate'].includes(type)) return injectForMessage();
+            ensurePromptInjected(true);
+        });
     }
     if (c.event_types.GENERATE_BEFORE_COMBINE_PROMPTS) {
-        c.eventSource.on(c.event_types.GENERATE_BEFORE_COMBINE_PROMPTS, () => ensurePromptInjected(false));
+        c.eventSource.on(c.event_types.GENERATE_BEFORE_COMBINE_PROMPTS, () => {
+            if (!previewGeneration && !getSettings().externalQueryEnabled) ensurePromptInjected(false);
+        });
     }
     if (c.event_types.MESSAGE_SENT) {
-        c.eventSource.on(c.event_types.MESSAGE_SENT, () => ensurePromptInjected(false));
+        c.eventSource.on(c.event_types.MESSAGE_SENT, () => {
+            lastInjectTime = Date.now();
+            return injectForMessage();
+        });
     }
     if (c.event_types.MESSAGE_DELETED) {
         c.eventSource.on(c.event_types.MESSAGE_DELETED, () => ensurePromptInjected(true));
@@ -202,75 +215,53 @@ async function init() {
         ensurePromptInjected(true);
     });
 
-    // 6. 消息完成与渲染处理 (带全链路消息幂等防重守卫)
-    // 同步伴随模式：以 MESSAGE_RECEIVED 为权威数据摄入事件，CHARACTER_MESSAGE_RENDERED 作为前端渲染同步兜底
-    c.eventSource.on(c.event_types.CHARACTER_MESSAGE_RENDERED, (mesid) => {
+    // The host awaits listeners in sequence. Start extraction immediately but
+    // don't hold up rendering or the host's own save while the model responds.
+    function scheduleDigest(live, key, id) {
+        if (processedAsyncMessages.has(key) || pendingDigest?.key === key) return;
+        const current = watchSession(live, id, id + 1);
+        const run = async () => {
+            if (!current() || processedAsyncMessages.has(key)) return;
+            const result = await triggerAsyncDigest(false);
+            if (result?.success && current()) markMessageProcessed(processedAsyncMessages, key, 64);
+        };
+        const done = (pendingDigest ? pendingDigest.done.then(run) : run())
+            .catch(err => console.error('[持续记忆] 后台提炼失败', err))
+            .finally(() => { if (pendingDigest?.done === done) pendingDigest = null; });
+        pendingDigest = { key, done };
+    }
+
+    function consume(mesid, renderOnly) {
         const settings = getSettings();
-        if (!settings.enabled || settings.mode !== 'sync') return;
-
+        if (!settings.enabled || (renderOnly && settings.mode !== 'sync')) return;
+        const live = getContext();
         const id = Number(mesid);
-        const msg = c.chat?.[id];
-        if (!msg || msg.is_user) return;
-
-        const key = getMessageFingerprint(c, id, msg);
-        if (processedSyncMessages.has(key)) {
-            // 已在 MESSAGE_RECEIVED 中完成标签提取与状态入库，直接返回
+        const msg = live?.chat?.[id];
+        if (!msg || msg.is_user || msg.is_system || typeof msg.mes !== 'string') return;
+        const key = getMessageFingerprint(live, id, msg);
+        if (settings.mode === 'async') {
+            scheduleDigest(live, key, id);
             return;
         }
-
-        // 兜底分支：若渲染事件先于接收事件触发
-        if (typeof msg.mes === 'string' && msg.mes.includes('<!--PERSISTENT_MEMORY')) {
-            const cleaned = extractAndApplySyncTag(msg.mes);
-            markMessageProcessed(processedSyncMessages, key);
-            if (cleaned !== msg.mes) {
-                msg.mes = cleaned;
-                c?.saveChatDebounced?.();
-                const el = document.querySelector(`#chat > .mes[mesid="${id}"] .mes_text`);
-                if (el) {
-                    el.innerHTML = c.markdown(cleaned);
-                }
-            }
-        } else {
-            markMessageProcessed(processedSyncMessages, key);
+        if (settings.mode !== 'sync' || !SYNC_TAG_REGEX.test(msg.mes) || processedSyncMessages.has(key)) return;
+        const cleaned = extractAndApplySyncTag(msg.mes);
+        if (cleaned === msg.mes) return;
+        markMessageProcessed(processedSyncMessages, key, 64);
+        msg.mes = cleaned;
+        if (Array.isArray(msg.swipes) && Number.isInteger(msg.swipe_id) &&
+            msg.swipe_id >= 0 && msg.swipe_id < msg.swipes.length) msg.swipes[msg.swipe_id] = cleaned;
+        try {
+            if (live.saveMetadataDebounced) live.saveMetadataDebounced();
+            else if (live.saveChatDebounced) live.saveChatDebounced();
+            else if (live.saveChat) Promise.resolve(live.saveChat()).catch(console.error);
+        } catch (e) { console.warn('[持续记忆] 保存消息失败', e); }
+        const el = document.querySelector('#chat > .mes[mesid="' + id + '"] .mes_text');
+        if (el && live.messageFormatting) {
+            el.innerHTML = live.messageFormatting(cleaned, msg.name, msg.is_system, msg.is_user, id);
         }
-    });
-
-    c.eventSource.on(c.event_types.MESSAGE_RECEIVED, async (mesid) => {
-        const settings = getSettings();
-        if (!settings.enabled) return;
-
-        const id = Number(mesid);
-        const msg = c.chat?.[id];
-        if (!msg || msg.is_user) return;
-
-        if (settings.mode === 'sync') {
-            const key = getMessageFingerprint(c, id, msg);
-            if (processedSyncMessages.has(key)) {
-                return;
-            }
-            if (typeof msg.mes === 'string' && msg.mes.includes('<!--PERSISTENT_MEMORY')) {
-                const cleaned = extractAndApplySyncTag(msg.mes);
-                markMessageProcessed(processedSyncMessages, key);
-                if (cleaned !== msg.mes) {
-                    msg.mes = cleaned;
-                    c?.saveChatDebounced?.();
-                    const el = document.querySelector(`#chat > .mes[mesid="${id}"] .mes_text`);
-                    if (el) {
-                        el.innerHTML = c.markdown(cleaned);
-                    }
-                }
-            } else {
-                markMessageProcessed(processedSyncMessages, key);
-            }
-        } else if (settings.mode === 'async') {
-            const asyncKey = `${c?.chatId || 'default'}:${id}`;
-            if (processedAsyncMessages.has(asyncKey)) {
-                return;
-            }
-            markMessageProcessed(processedAsyncMessages, asyncKey);
-            await triggerAsyncDigest(false);
-        }
-    });
+    }
+    c.eventSource.on(c.event_types.CHARACTER_MESSAGE_RENDERED, id => consume(id, true));
+    c.eventSource.on(c.event_types.MESSAGE_RECEIVED, id => consume(id, false));
 
     console.log(`[${MODULE_NAME}] 持续记忆系统 (v${EXTENSION_VERSION}) 初始化就绪`);
 

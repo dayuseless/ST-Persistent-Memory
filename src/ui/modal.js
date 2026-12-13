@@ -6,7 +6,7 @@
  * 3. 私密/共享记忆权限范围变更预警与防越权二次确认 (Escalation Guard)
  * 4. 详细与高级参数设置模态面板 (showAdvancedSettingsModal，支持详细调优与一键恢复默认)
  *
- * @version 0.1.59
+ * @version 0.1.60
  */
 
 import { MEMORY_SCOPE, DEFAULT_SETTINGS } from '../config.js';
@@ -39,7 +39,8 @@ export function showSyncLoreModal(preview, onConfirm) {
                         目标设定：<b style="color: #0284c7;">${escapeHtml(preview.entryName)}</b> 
                         <span style="color: #64748b; font-size: 11px;">(世界书: ${escapeHtml(preview.bookName)}${preview.entryUid !== undefined && preview.entryUid !== null ? `, UID: ${preview.entryUid}` : ''})</span>
                     </div>
-                    <div style="font-size: 11px; color: #64748b; margin-bottom: 4px;">将追加以下动态事实差量至该条目正文末尾：</div>
+                    ${preview.restricted ? '<b style="color:#b45309">此记忆有知情限制。写入后由世界书规则决定哪些角色会读到它。</b>' : ''}
+                    <div style="font-size: 11px; margin-bottom: 4px;">将追加以下动态事实</div>
                     <div class="pm-diff-preview" style="background: #f8fafc; border: 1px solid #e2e8f0; border-left: 3px solid #0284c7; padding: 8px; border-radius: 4px; font-size: 11px; color: #334155; max-height: 110px; overflow-y: auto; white-space: pre-wrap; font-family: monospace;">${escapeHtml(preview.appendedText)}</div>
                     <div style="margin-top: 10px;">
                         <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #334155; cursor: pointer;">
@@ -48,9 +49,10 @@ export function showSyncLoreModal(preview, onConfirm) {
                         </label>
                     </div>
                     ${preview && preview.canCompact ? `
-                    <div style="margin-top: 8px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 4px; padding: 6px 10px;">
+                    <details><summary>查看合并后的完整内容</summary><pre style="white-space:pre-wrap">${escapeHtml(preview.compactedContent || '')}</pre></details>
+                    <div style="margin-top: 8px; background: #f0fdf4; padding: 6px;">
                         <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #166534; cursor: pointer;">
-                            <input type="checkbox" id="pm-sync-compact-updates" ${preview.existingUpdateCount >= 2 ? 'checked' : ''}>
+                            <input type="checkbox" id="pm-sync-compact-updates">
                             <span><b>智能合并历史更新</b> (检测到既有 ${preview.existingUpdateCount} 处历史更新段落，勾选后精简归并去重，杜绝设定膨胀)</span>
                         </label>
                     </div>
@@ -101,7 +103,7 @@ export function showPromoteLoreModal(mem, activeBookName, onConfirm) {
             <i class="fa-solid fa-triangle-exclamation" style="font-size: 14px; margin-top: 1px; color: #d97706; flex-shrink: 0;"></i>
             <div>
                 <b>权限范围变更预警：</b>该条记忆原为<b>【${mem.scope === MEMORY_SCOPE.CHARACTER ? `角色私密 (${escapeHtml(mem.character || '未知')})` : `现场机密 (知情: ${escapeHtml((mem.known_by || []).join(', '))})`}】</b>。
-                升格为世界书独立条目后，将作为静态知识对绑定该世界书的所有会话与角色开放常驻，知情权限将实质性扩大。
+                写入后由世界书的触发规则决定哪些角色读到条目。其他绑定这本世界书的会话也可能读到内容。
             </div>
         </div>
     ` : '';
@@ -110,7 +112,7 @@ export function showPromoteLoreModal(mem, activeBookName, onConfirm) {
         <div style="margin-top: 8px; background: #fff7ed; border: 1px dashed #fdba74; border-radius: 4px; padding: 6px 8px;">
             <label style="display: flex; align-items: flex-start; gap: 6px; font-size: 11px; color: #9a3412; cursor: pointer;">
                 <input type="checkbox" id="pm-promote-confirm-acl-escalation">
-                <span><b>安全确认：</b>我已知悉此条记忆原属受限机密，确认升格为公开/全员常驻世界书条目并承担知情范围扩大后果。</span>
+                <span>我知道知情范围可能扩大，确认写入这本世界书。</span>
             </label>
         </div>
     ` : '';
@@ -342,7 +344,9 @@ export function showAdvancedSettingsModal(options = {}) {
                         </div>
                     </div>
 
-                    <!-- 模块 4：语义检索与混合向量基建 -->
+                    <label class="pm-input-label"><input type="checkbox" id="pm-adv-fallback" ${settings.allowMainModelFallback !== false ? 'checked' : ''}>
+                        独立提炼接口失败时，允许把提炼内容交给酒馆主模型
+                    </label>
                     <div class="pm-section-card pm-mb-8" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                             <span style="font-weight: 600; font-size: 12px; color: #0f172a; display: flex; align-items: center; gap: 6px;">
@@ -379,6 +383,9 @@ export function showAdvancedSettingsModal(options = {}) {
                                 </div>
                             </div>
                             <div id="pm-adv-embedding-api-box" style="${settings.embeddingProvider === 'custom_api' ? 'display: block;' : 'display: none;'} border-top: 1px dashed #cbd5e1; padding-top: 8px;">
+                                <label class="pm-input-label"><input type="checkbox" id="pm-adv-external-query" ${settings.externalQueryEnabled === true ? 'checked' : ''}>
+                                    允许将现场与最近两条消息发给向量端点，用于匹配同模型索引（默认关闭，关闭时本地检索）
+                                </label>
                                 <div class="pm-input-row">
                                     <label class="pm-input-label">Embedding Base URL:</label>
                                     <input type="text" id="pm-adv-embedding-url" class="pm-input" value="${escapeHtml(settings.embeddingApiUrl || '')}" placeholder="留空沿用提炼端点，或填写 https://api.openai.com/v1">
@@ -595,9 +602,24 @@ export function showAdvancedSettingsModal(options = {}) {
     });
 
     // 重新索引全库向量
-    modalEl.querySelector('#pm-adv-reindex-btn')?.addEventListener('click', () => {
-        const count = reindexAllMemories();
-        window.toastr?.success?.(`已标记 ${count} 条记忆待重新计算密集向量`, '持续记忆');
+    modalEl.querySelector('#pm-adv-reindex-btn')?.addEventListener('click', async e => {
+        const button = e.currentTarget;
+        const saved = getSettings();
+        if (modalEl.querySelector('#pm-adv-embedding-provider')?.value !== saved.embeddingProvider ||
+            modalEl.querySelector('#pm-adv-embedding-model')?.value?.trim() !== saved.embeddingModel ||
+            modalEl.querySelector('#pm-adv-embedding-url')?.value?.trim() !== saved.embeddingApiUrl ||
+            modalEl.querySelector('#pm-adv-embedding-key')?.value?.trim() !== saved.embeddingApiKey) {
+            return window.toastr?.warning?.('请先保存向量设置，再重新索引');
+        }
+        button.disabled = true;
+        try {
+            const { total, updated, fallback } = await reindexAllMemories(true);
+            const message = '已重新索引 ' + updated + ' / ' + total + ' 条记忆';
+            if (fallback) window.toastr?.warning?.(message + '，其中 ' + fallback + ' 条使用本地向量', '持续记忆');
+            else window.toastr?.success?.(message, '持续记忆');
+        } catch (err) {
+            window.toastr?.error?.(err.message, '重新索引失败');
+        } finally { button.disabled = false; }
     });
 
     // 一键恢复推荐默认值
@@ -630,6 +652,7 @@ export function showAdvancedSettingsModal(options = {}) {
         setVal('#pm-adv-inject-depth', DEFAULT_SETTINGS.injectionDepth);
         setVal('#pm-adv-inject-template', DEFAULT_SETTINGS.injectionTemplate);
 
+        setChecked('#pm-adv-external-query', false);
         setChecked('#pm-adv-semantic-enabled', DEFAULT_SETTINGS.semanticRetrievalEnabled);
         setVal('#pm-adv-embedding-provider', DEFAULT_SETTINGS.embeddingProvider);
         setVal('#pm-adv-semantic-threshold', DEFAULT_SETTINGS.semanticThreshold);
@@ -723,6 +746,8 @@ export function showAdvancedSettingsModal(options = {}) {
             injectionTemplate,
             semanticRetrievalEnabled,
             embeddingProvider,
+            allowMainModelFallback: modalEl.querySelector('#pm-adv-fallback')?.checked ?? true,
+            externalQueryEnabled: embeddingProvider === 'custom_api' && !!modalEl.querySelector('#pm-adv-external-query')?.checked,
             semanticThreshold,
             semanticWeight,
             embeddingApiUrl,

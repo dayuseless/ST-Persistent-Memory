@@ -6,7 +6,7 @@
  * 3. 严格校验归并结果 Schema 与 ACL 权限边界，防跨组拼凑、越权提权与幽灵替代
  * 4. 原子批量落盘：将旧细节置为 superseded，入库全新宏观事实
  *
- * @version 0.1.59
+ * @version 0.1.60
  */
 
 import { MODULE_NAME, MEMORY_TYPES, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_SCOPE } from './config.js';
@@ -75,6 +75,8 @@ export function isMemoryConsolidationRunning() {
 /**
  * 触发长程记忆高阶归并
  */
+import { watchSession } from './session.js';
+
 export async function triggerMemoryConsolidation(force = false) {
     const c = getContext();
     const settings = getSettings();
@@ -85,6 +87,7 @@ export async function triggerMemoryConsolidation(force = false) {
     if (!startChatId) return { success: false, reason: '无法获取有效会话标识' };
 
     const state = getState();
+    const stillCurrent = watchSession(c);
     const startRevision = state.content_revision || 0;
     const candidateGroups = buildConsolidationCandidateGroups(state.memories);
     const totalCandidates = candidateGroups.reduce((acc, g) => acc + g.items.length, 0);
@@ -118,8 +121,8 @@ export async function triggerMemoryConsolidation(force = false) {
         }
 
         // 会话一致性检查
-        const finishChatId = getChatIdentifier(c);
-        if (finishChatId !== startChatId) {
+        const finishChatId = getChatIdentifier(getContext());
+        if (!stillCurrent() || !getSettings().enabled || finishChatId !== startChatId) {
             console.warn(`[${MODULE_NAME}] [会话隔离拦截] 检测到用户在归并期间切换了会话 (${startChatId} -> ${finishChatId})，已安全丢弃！`);
             return { success: false, reason: '归并期间会话发生切换，已丢弃' };
         }
@@ -132,7 +135,7 @@ export async function triggerMemoryConsolidation(force = false) {
         }
 
         const raw = cleanAndParseJson(response);
-        const participants = getContextParticipants(c, latestState);
+        const participants = getContextParticipants(getContext(), latestState);
         const validated = validateConsolidatedPayload(raw, latestState.memories, participants);
 
         if (!validated || !Array.isArray(validated.consolidated) || validated.consolidated.length === 0) {

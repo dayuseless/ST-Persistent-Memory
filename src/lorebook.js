@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 世界书关联、协同与外部设定呈现服务 (Lorebook / World Info Integration, v0.1.59)
+ * ST-Persistent-Memory - 世界书关联、协同与外部设定呈现服务 (Lorebook / World Info Integration, v0.1.60)
  *
  * 核心权责：
  * 1. 架构解耦：将世界书设定解析、事实差量写回 (Write-Back) 与词条升格 (Promote) 从状态持久化引擎中彻底剥离。
@@ -10,13 +10,69 @@
  */
 
 import { MODULE_NAME, MEMORY_SCOPE, MEMORY_LIFECYCLE } from './config.js';
-import { getState, batchUpdate } from './state.js';
+import { getState, batchUpdate, markContentDirty } from './state.js';
+import { watchSession } from './session.js';
 import { recordAclAudit } from './acl.js';
 
 function getContext() {
     return window.SillyTavern?.getContext?.() ?? null;
 }
 
+// ST 1.19.0 caches before saving and does not reject HTTP error statuses.
+// Check the server directly before and after the host's immediate save.
+const writing = new Set();
+async function readStoredBook(c, name) {
+    const res = await fetch('/api/worldinfo/get', {
+        method: 'POST', cache: 'no-cache', headers: c.getRequestHeaders(),
+        body: JSON.stringify({ name }), signal: AbortSignal.timeout(15000)
+    });
+    if (!res.ok) throw new Error('世界书读取失败 HTTP ' + res.status);
+    return res.json();
+}
+
+async function saveVerifiedBook(c, name, original, book, valid) {
+    if (writing.has(name)) throw new Error('世界书正在写入，请稍后重新预览');
+    writing.add(name);
+    const verify = typeof c.getRequestHeaders === 'function';
+    const before = JSON.stringify(original);
+    const after = JSON.stringify(book);
+    let attempted = false;
+    try {
+        // SillyTavern also returns {entries:{}} for an unknown filename.
+        if (typeof c.getWorldInfoNames === 'function' && !c.getWorldInfoNames().includes(name)) {
+            throw new Error('酒馆世界书列表中没有该名称，请核对目标或刷新列表');
+        }
+        if (verify && JSON.stringify(await readStoredBook(c, name)) !== before) {
+            throw new Error('世界书缓存和服务器不一致，请先保存编辑并刷新');
+        }
+        if (!valid() || JSON.stringify(original) !== before) throw new Error('来源已变化，请重新预览');
+        const save = c.saveWorldInfo || window.saveWorldInfo;
+        if (!save) throw new Error('缺少世界书保存接口');
+        attempted = true;
+        const result = await save.call(c, name, book, true);
+        if (result === false || result?.ok === false) throw new Error('世界书保存被拒绝');
+        if (verify) {
+            if (JSON.stringify(await readStoredBook(c, name)) !== after) {
+                throw new Error('世界书写后校验失败，原记忆未结项，请刷新核对');
+            }
+        } else if (result === true || result?.ok === true) {
+            // Legacy hosts can return a shared mutable book and explicitly acknowledge writes.
+            Object.assign(original.entries, book.entries);
+        } else {
+            throw new Error('宿主没有确认写入，也没有提供回读接口，请核对世界书。记忆未结项');
+        }
+    } catch (err) {
+        if (attempted && verify) {
+            try {
+                const { worldInfoCache } = await import('/scripts/world-info.js');
+                if (JSON.stringify(worldInfoCache.get(name)) === after) worldInfoCache.delete(name);
+            } catch { /* non-browser hosts */ }
+        }
+        throw err;
+    } finally {
+        writing.delete(name);
+    }
+}
 /**
  * 校验并规范化世界书关联结构 (lorebook_ref)
  * 防止对象注入、原型污染与非安全字段，记录升格溯源 (P2-01)
@@ -171,7 +227,7 @@ export function compactLorebookEntryContent(currentContent, newDeltaText = '', o
         if (!text) return;
         const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
         for (const line of lines) {
-            const cleanLine = line.replace(/^[-*•\d+.\s]+/, '').trim();
+            const cleanLine = line.replace(/^(?:[-*•]|\d+[.)、])\s+/, '').trim();
             if (!cleanLine) continue;
             const normKey = cleanLine.toLowerCase().replace(/[\s,，.。!！?？;；:：'"`“”‘’()（）[\]【】{}《》\/\\|#*~_\-+]/g, '');
             if (!normKey) continue;
@@ -229,7 +285,9 @@ export async function syncMemoryDeltaToWorldInfo(memId, options = {}) {
     if (!mem) {
         return { success: false, reason: '指定的记忆条目不存在' };
     }
-
+    const current = watchSession(c);
+    const revision = s.content_revision;
+    const valid = () => current() && s === getState() && s.content_revision === revision && s.memories.includes(mem);
     if (!mem.lorebook_ref || !mem.lorebook_ref.entry_name) {
         return { success: false, reason: '该记忆未关联任何世界书条目' };
     }
@@ -240,7 +298,7 @@ export async function syncMemoryDeltaToWorldInfo(memId, options = {}) {
         : null;
 
     // 获取目标世界书文件名与类型
-    let targetBookName = mem.lorebook_ref.file_name || null;
+    let targetBookName = mem.lorebook_ref.file_name || mem.lorebook_ref.book || null;
     let isEmbedded = false;
 
     if (!targetBookName) {
@@ -271,26 +329,27 @@ export async function syncMemoryDeltaToWorldInfo(memId, options = {}) {
         return { success: false, reason: `加载世界书 "${targetBookName}" 异常: ${e.message}` };
     }
 
-    if (!data || !data.entries || typeof data.entries !== 'object') {
-        return { success: false, reason: `世界书 "${targetBookName}" 未包含有效的条目数据` };
+    if (!valid()) return { success: false, reason: '会话或记忆已改变，请重新确认' };
+    if (!data?.entries || typeof data.entries !== 'object' || Array.isArray(data.entries)) {
+        return { success: false, reason: '未能读取完整的世界书，已取消写入，原记忆保持有效' };
     }
-
-    // 检索目标条目：优先按 UID，次选按 comment (条目名) 或 key (触发词)
-    let targetEntry = null;
-    if (targetEntryUid !== null && data.entries[targetEntryUid]) {
-        targetEntry = data.entries[targetEntryUid];
+    const original = data;
+    data = JSON.parse(JSON.stringify(original));
+    const matchesName = entry => {
+        const comment = String(entry?.comment || '').trim();
+        const keys = entry?.key || entry?.keys;
+        return comment === targetEntryName || comment.startsWith(targetEntryName + ' [持续记忆·')
+            || (Array.isArray(keys) && keys.includes(targetEntryName));
+    };
+    const matches = Object.values(data.entries).filter(matchesName);
+    const targetEntry = targetEntryUid === null
+        ? (matches.length === 1 ? matches[0] : null)
+        : data.entries[targetEntryUid];
+    if (targetEntry && !matchesName(targetEntry)) {
+        return { success: false, reason: '世界书条目 UID 与名称不一致，请重新关联' };
     }
-
-    if (!targetEntry) {
-        for (const entry of Object.values(data.entries)) {
-            if (!entry) continue;
-            const comment = String(entry.comment || '').trim();
-            const keys = Array.isArray(entry.key || entry.keys) ? (entry.key || entry.keys) : [];
-            if (comment === targetEntryName || keys.includes(targetEntryName)) {
-                targetEntry = entry;
-                break;
-            }
-        }
+    if (!targetEntry && matches.length) {
+        return { success: false, reason: '世界书关联不唯一或 UID 失效，请重新关联' };
     }
 
     if (!targetEntry) {
@@ -334,6 +393,14 @@ export async function syncMemoryDeltaToWorldInfo(memId, options = {}) {
     }
 
     // 预览模式 (Dry Run)
+    const preview = options.preview;
+    if (preview && (preview.bookName !== targetBookName || preview.entryUid !== targetEntry.uid ||
+        preview.entryName !== (targetEntry.comment || targetEntryName) ||
+        preview.sourceRevision !== revision || preview.sourceId !== mem.id ||
+        preview.originalContent !== currentContent ||
+        (shouldCompact ? preview.compactedContent : preview.newContent) !== newContent)) {
+        return { success: false, reason: '世界书或记忆已变化，请重新预览后再写回' };
+    }
     if (options.dryRun) {
         const compactPreview = hasExistingUpdates
             ? compactLorebookEntryContent(currentContent, deltaContent, { stamp })
@@ -343,6 +410,9 @@ export async function syncMemoryDeltaToWorldInfo(memId, options = {}) {
             success: true,
             dryRun: true,
             preview: {
+                sourceId: mem.id,
+                sourceRevision: revision,
+                restricted: mem.scope !== MEMORY_SCOPE.WORLD,
                 bookName: targetBookName,
                 entryUid: targetEntry.uid,
                 entryName: targetEntry.comment || targetEntryName,
@@ -362,13 +432,8 @@ export async function syncMemoryDeltaToWorldInfo(memId, options = {}) {
     try {
         targetEntry.content = newContent;
 
-        if (typeof c.saveWorldInfo === 'function') {
-            await c.saveWorldInfo(targetBookName, data, true);
-        } else if (typeof window !== 'undefined' && typeof window.saveWorldInfo === 'function') {
-            await window.saveWorldInfo(targetBookName, data, true);
-        } else {
-            return { success: false, reason: '当前环境中未找到 saveWorldInfo 接口' };
-        }
+        await saveVerifiedBook(c, targetBookName, original, data, valid);
+        if (!valid()) return { success: false, reason: '世界书已写入，但原记忆已变化，请核对后手动结项' };
 
         // 刷新酒馆原生世界书编辑器（若当前打开）
         if (typeof c.reloadWorldInfoEditor === 'function') {
@@ -377,6 +442,7 @@ export async function syncMemoryDeltaToWorldInfo(memId, options = {}) {
 
         // 更新记忆的同步状态与关联元数据
         batchUpdate(() => {
+            markContentDirty();
             mem.synced_to_world_info = true;
             mem.synced_at = new Date().toISOString();
             if (options.markCompleted) {
@@ -427,7 +493,9 @@ export async function promoteMemoryToWorldInfo(memId, options = {}) {
     if (!mem) {
         return { success: false, reason: '指定的记忆条目不存在' };
     }
-
+    const current = watchSession(c);
+    const revision = s.content_revision;
+    const valid = () => current() && s === getState() && s.content_revision === revision && s.memories.includes(mem);
     // 确定目标世界书名称
     let targetBookName = (options.bookName || mem.lorebook_ref?.file_name || '').trim();
     let isEmbedded = false;
@@ -460,12 +528,12 @@ export async function promoteMemoryToWorldInfo(memId, options = {}) {
         return { success: false, reason: `加载世界书 "${targetBookName}" 异常: ${e.message}` };
     }
 
-    if (!data) {
-        data = { entries: {} };
+    if (!valid()) return { success: false, reason: '会话或记忆已改变，请重新确认' };
+    if (!data?.entries || typeof data.entries !== 'object' || Array.isArray(data.entries)) {
+        return { success: false, reason: '未能读取完整的世界书，已取消写入，原记忆保持有效' };
     }
-    if (!data.entries || typeof data.entries !== 'object') {
-        data.entries = {};
-    }
+    const original = data;
+    data = JSON.parse(JSON.stringify(original));
 
     // 分配新 UID (查找现有数值 UID 最大值 + 1，增强边界健壮性)
     const existingUids = Object.keys(data.entries).map(k => Number(k)).filter(n => Number.isInteger(n) && n >= 0);
@@ -519,13 +587,8 @@ export async function promoteMemoryToWorldInfo(memId, options = {}) {
 
     // 执行保存写入
     try {
-        if (typeof c.saveWorldInfo === 'function') {
-            await c.saveWorldInfo(targetBookName, data, true);
-        } else if (typeof window !== 'undefined' && typeof window.saveWorldInfo === 'function') {
-            await window.saveWorldInfo(targetBookName, data, true);
-        } else {
-            return { success: false, reason: '当前环境中未找到 saveWorldInfo 接口' };
-        }
+        await saveVerifiedBook(c, targetBookName, original, data, valid);
+        if (!valid()) return { success: false, reason: '世界书已写入，但原记忆已变化，请核对后手动结项' };
 
         if (typeof c.reloadWorldInfoEditor === 'function') {
             try { c.reloadWorldInfoEditor(); } catch {}
@@ -533,6 +596,7 @@ export async function promoteMemoryToWorldInfo(memId, options = {}) {
 
         // 更新记忆的关联世界书状态、溯源与生命周期 (P2-01: 完整保留原始知情范围与知情者追溯)
         batchUpdate(() => {
+            markContentDirty();
             mem.lorebook_ref = {
                 entry_uid: newUid,
                 entry_name: entryName,

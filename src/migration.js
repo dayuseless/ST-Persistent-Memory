@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 数据迁移与导入导出服务 (Data Migration & Portability Service, v0.1.59)
+ * ST-Persistent-Memory - 数据迁移与导入导出服务 (Data Migration & Portability Service, v0.1.60)
  * 职责：
  * 1. 跨版本 Schema 迁移与平滑升级 (migrateLegacyState, migrateMemoryItems)
  * 2. 外部记忆/场景数据包导出与脱敏规范化 (exportMemoryData)
@@ -147,9 +147,14 @@ export function migrateLegacyState(stored, defaultState, context = null) {
         memories: migratedMemories,
         turn_count: Number(stored.turn_count) || 0,
         last_digest_floor: Number(stored.last_digest_floor) || 0,
+        last_digest_message: Number.isInteger(stored.last_digest_message) ? stored.last_digest_message : 0,
         last_digest_time: stored.last_digest_time || '',
         last_digest_summary: stored.last_digest_summary || '尚未执行提炼',
-        // 错误状态属于可观测性数据，重载聊天后仍应保留
+        acl_audit_log: Array.isArray(stored.acl_audit_log)
+            ? stored.acl_audit_log.filter(v => v && typeof v.action === 'string').slice(-30) : [],
+        last_digest_provider: typeof stored.last_digest_provider === 'string' ? stored.last_digest_provider : null,
+        last_digest_model: typeof stored.last_digest_model === 'string' ? stored.last_digest_model : null,
+        last_digest_fallback_reason: typeof stored.last_digest_fallback_reason === 'string' ? stored.last_digest_fallback_reason : null,
         last_sync_error: stored.last_sync_error && typeof stored.last_sync_error === 'object'
             ? {
                 time: typeof stored.last_sync_error.time === 'string' ? stored.last_sync_error.time : '',
@@ -226,6 +231,7 @@ export function importMemoryDataPackage(data, strategy = 'merge', state, batchUp
         const norm = normalizeAndValidateMemory(m, {
             participants,
             source: 'backup_import',
+            maxContentLen: 400,
             context: c,
             defaultScope: MEMORY_SCOPE.CHARACTER
         });
@@ -251,6 +257,10 @@ export function importMemoryDataPackage(data, strategy = 'merge', state, batchUp
         let importedCount = 0;
 
         if (strategy === 'replace') {
+            const ids = new Set(validMemories.map(m => m.id));
+            if (ids.size !== validMemories.length || (data.memories.length && !ids.size)) {
+                throw new Error('备份没有有效记忆或存在重复 ID，原库未替换');
+            }
             for (const item of validMemories) {
                 try { syncEnsureLocalEmbedding(item); } catch {}
             }
@@ -266,14 +276,21 @@ export function importMemoryDataPackage(data, strategy = 'merge', state, batchUp
         } else {
             // merge: 按内容与 ID 进行保守去重
             const existingIds = new Set(s.memories.map(m => m.id));
-            const existingContents = new Set(s.memories.map(m => m.content.trim().toLowerCase()));
+            const identity = m => JSON.stringify([
+                m.content.trim(), m.type, m.scope, m.character || '', [...(m.known_by || [])].sort(),
+                m.lifecycle, m.witness, m.status, !!m.is_tombstone, m.content_digest,
+                m.lorebook_ref?.file_name || m.lorebook_ref?.book, m.lorebook_ref?.entry_uid
+            ]);
+            const existingContents = new Map(s.memories.map(m => [identity(m), m.id]));
             const importedItems = [];
             const remappedIds = new Map();
 
             for (const item of validMemories) {
-                if (existingContents.has(item.content.trim().toLowerCase())) {
+                const equivalent = existingContents.get(identity(item));
+                if (equivalent) {
+                    if (equivalent !== item.id) remappedIds.set(item.id, equivalent);
                     skippedCount++;
-                    continue; // 相同文本条目自动跳过
+                    continue;
                 }
                 if (existingIds.has(item.id)) {
                     const originalId = item.id;
@@ -286,7 +303,7 @@ export function importMemoryDataPackage(data, strategy = 'merge', state, batchUp
                 s.memories.push(item);
                 importedItems.push(item);
                 existingIds.add(item.id);
-                existingContents.add(item.content.trim().toLowerCase());
+                existingContents.set(identity(item), item.id);
                 importedCount++;
             }
 
@@ -314,16 +331,16 @@ export function importMemoryDataPackage(data, strategy = 'merge', state, batchUp
         // 当作"已被替代"压制掉，而用户在血缘图里又找不到是谁替代的。
         const liveIds = new Set(s.memories.map(m => m.id));
         for (const m of s.memories) {
-            if (m.superseded_by && !liveIds.has(m.superseded_by)) {
+            if (m.superseded_by && (m.id === m.superseded_by || !liveIds.has(m.superseded_by))) {
                 m.superseded_by = undefined;
             }
             if (Array.isArray(m.supersedes)) {
-                const kept = m.supersedes.filter(id => liveIds.has(id));
+                const kept = m.supersedes.filter(id => id !== m.id && liveIds.has(id));
                 if (kept.length > 0) m.supersedes = kept;
                 else delete m.supersedes;
             }
             if (Array.isArray(m.consolidated_from)) {
-                const kept = m.consolidated_from.filter(id => liveIds.has(id));
+                const kept = m.consolidated_from.filter(id => id !== m.id && liveIds.has(id));
                 if (kept.length > 0) m.consolidated_from = kept;
                 else delete m.consolidated_from;
             }

@@ -1,5 +1,5 @@
 /**
- * 持续记忆 API 通信客户端与网络传输层 (API Client & Transport Layer, v0.1.59)
+ * 持续记忆 API 通信客户端与网络传输层 (API Client & Transport Layer, v0.1.60)
  *
  * 核心职责：
  * 1. 领域职责解耦：将底层 HTTP 请求、酒馆后端代理、宿主 generateRaw 降级、AbortController 超时管理从提炼业务引擎中彻底剥离。
@@ -323,6 +323,9 @@ export async function executeDigestRequest(c, digestPrompt, settings, abortSigna
     }
 
     // 方案 A: 独立 API 通道
+    if (settings?.useCustomApi && !settings.customApiUrl?.trim() && settings.allowMainModelFallback === false) {
+        throw new Error('仅使用独立提炼端点时必须填写地址');
+    }
     if (settings?.useCustomApi && settings?.customApiUrl) {
         const targetUrl = normalizeChatCompletionsUrl(settings.customApiUrl);
         const baseProxyUrl = normalizeBaseProxyUrl(settings.customApiUrl);
@@ -384,7 +387,8 @@ export async function executeDigestRequest(c, digestPrompt, settings, abortSigna
         }
 
         // 步骤 3: 容灾自愈 —— 独立 API 彻底失效时平滑降级至酒馆主模型
-        if (c && (typeof c.generateRaw === 'function' || typeof c.generateQuietPrompt === 'function')) {
+        if (settings.allowMainModelFallback !== false && c &&
+            (typeof c.generateRaw === 'function' || typeof c.generateQuietPrompt === 'function')) {
             const fallbackReason = `独立 API 故障降级: ${customApiError?.message || '网络无法连通'}`;
             console.warn(`[${MODULE_NAME}] [API 故障平滑降级] 独立 API (${targetUrl}) 请求失败 (${customApiError?.message})。正在平滑降级至酒馆主模型执行提炼，保护记忆不丢失...`);
 

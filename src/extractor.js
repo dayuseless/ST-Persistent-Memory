@@ -1,5 +1,5 @@
 /**
- * 提炼引擎 (v0.1.59)
+ * 提炼引擎 (v0.1.60)
  * 严格落实：状态版本并发保护 (state_revision)、独立API传输层解耦 (src/api.js)、统一ACL准入层介入、长程归并引擎解耦 (src/consolidator.js)、全量历史回溯管道解耦 (src/backlog.js)、智能文本清洗与容错JSON解析解耦 (src/parser.js)、数据模式校验与防线准入网关解耦 (src/schema.js)、提示词模板与元指令编排模块解耦 (src/prompt.js)、提炼落盘与伴随协议流水线解耦 (src/apply.js)
  */
 
@@ -39,6 +39,7 @@ import {
 } from './consolidator.js';
 import {
     findMessageIndexByTurn,
+    nextDigestIndex,
     abortBacklogDigest,
     isBacklogDigestRunning,
     triggerBacklogDigest
@@ -93,6 +94,9 @@ export {
     triggerBacklogDigest
 };
 
+import { watchSession, sessionKey } from './session.js';
+import { digestWindows } from './digest-window.js';
+
 function getContext() {
     return window.SillyTavern?.getContext?.() ?? null;
 }
@@ -107,6 +111,9 @@ export function getChatTurnCount(chat) {
 
 // 针对不同 ChatID 维护任务并发锁 (解决跨聊天串线问题)
 const activeChatDigests = new Set();
+export function isDigestRunningFor(c) {
+    return activeChatDigests.has(sessionKey(c));
+}
 
 /**
  * 获取当前聊天的全局唯一稳定标识 (无有效标识时返回 null，严禁回退到统一默认会话)
@@ -149,10 +156,11 @@ export async function triggerAsyncDigest(force = false) {
     // 捕获任务启动时的状态修订号快照与轮次 (P2: 统一使用真实对话轮次)
     const state = getState();
     const startContentRevision = state.content_revision || 0;
-    const currentTurn = getChatTurnCount(chat);
+    let currentTurn = getChatTurnCount(chat);
+    const taskKey = sessionKey(c);
 
     // 针对同一 ChatID 防止并发重入
-    if (activeChatDigests.has(startChatId)) {
+    if (activeChatDigests.has(taskKey) || isBacklogDigestRunning()) {
         console.log(`[${MODULE_NAME}] [Async] 会话 ${startChatId} 的提炼正在运行中，跳过本次重入`);
         return;
     }
@@ -162,6 +170,7 @@ export async function triggerAsyncDigest(force = false) {
     if (currentTurn < (state.last_digest_floor || 0)) {
         console.log(`[${MODULE_NAME}] [Async] 检测到对话轮次发生回退或裁剪 (${state.last_digest_floor} -> ${currentTurn})，自动校准提炼基准楼层`);
         state.last_digest_floor = Math.max(0, currentTurn - frequency);
+        state.last_digest_message = 0;
         saveCurrentState();
     }
     if (!force && (currentTurn - state.last_digest_floor < frequency)) {
@@ -173,7 +182,7 @@ export async function triggerAsyncDigest(force = false) {
         const deltaTurns = currentTurn - (state.last_digest_floor || 0);
         const maxDelayTurns = Math.max(4, frequency * 2);
         if (deltaTurns < maxDelayTurns) {
-            const startMsgIdx = findMessageIndexByTurn(chat, state.last_digest_floor || 0);
+            const startMsgIdx = nextDigestIndex(chat, state);
             const incrementalMessages = chat.slice(startMsgIdx);
             const totalIncrementalChars = incrementalMessages
                 .map(m => (typeof m.mes === 'string' ? m.mes.trim() : ''))
@@ -187,44 +196,37 @@ export async function triggerAsyncDigest(force = false) {
         }
     }
 
-    activeChatDigests.add(startChatId);
+    activeChatDigests.add(taskKey);
+    let stillCurrent = watchSession(c);
     setBubbleState('digesting');
     console.log(`[${MODULE_NAME}] [Async] 启动提炼任务 (会话: ${startChatId}, 内容版本: rev.${startContentRevision}, 轮次: 第 ${currentTurn} 轮)...`);
 
     let currentState = state;
     try {
         const sliceCount = Math.max(2, Math.min(15, Number(settings.digestSliceCount) || 6));
-        const recentSlice = chat.slice(-sliceCount);
-
-        // P2-04 修复：提炼输入总预算与单条消息长度约束 (防超长文本撑爆上下文与节约用户 Token 费用)
-        const MAX_SINGLE_MSG_CHARS = 1000;
-        const MAX_TOTAL_CONVERSATION_CHARS = 3500;
-
-        const formattedMsgs = [];
-        let accumulatedChars = 0;
-
-        // 从最新消息往前回溯累加，优先保证最新对话的完整性，遇满则舍弃更早轮次，杜绝从单句中间机械腰斩
-        for (let i = recentSlice.length - 1; i >= 0; i--) {
-            const m = recentSlice[i];
-            const sender = m.is_user ? (c.name1 || 'User') : (m.name || 'AI');
-            let rawMes = typeof m.mes === 'string' ? m.mes.trim() : '';
-
-            // 单条消息超长安全压缩
-            if (rawMes.length > MAX_SINGLE_MSG_CHARS) {
-                rawMes = rawMes.slice(0, 600) + '\n...[中间叙事已压缩]...\n' + rawMes.slice(-300);
+        const pending = nextDigestIndex(chat, state);
+        // Automatic cadence can defer up to two intervals of short turns.
+        const count = !force && settings.adaptiveCadenceEnabled !== false
+            ? Math.min(30, Math.max(sliceCount, frequency * 4)) : sliceCount;
+        let win;
+        if (pending < chat.length) {
+            win = digestWindows(chat, c.name1, pending, chat.length, count, 0, true)[0];
+        } else {
+            // A manual refresh with no pending messages must include the
+            // newest reply even when the selected history exceeds the budget.
+            for (let start = chat.length - 1; start >= Math.max(0, chat.length - sliceCount); start--) {
+                const candidate = digestWindows(chat, c.name1, start, chat.length, sliceCount, 0, true)[0];
+                if (candidate.end !== chat.length) break;
+                win = candidate;
             }
-
-            const formatted = `[${sender}]: ${rawMes}`;
-            if (accumulatedChars + formatted.length > MAX_TOTAL_CONVERSATION_CHARS && formattedMsgs.length >= 2) {
-                // 已保留最新至少2条完整消息，超出总上限停止吸纳更早消息
-                break;
-            }
-
-            formattedMsgs.unshift(formatted);
-            accumulatedChars += formatted.length;
         }
-
-        const conversationText = formattedMsgs.join('\n\n');
+        const recentSlice = chat.slice(win.start, win.end);
+        const conversationText = win.text;
+        currentTurn = getChatTurnCount(chat.slice(0, win.end));
+        stillCurrent = watchSession(c, win.start, win.end);
+        if (win.end < chat.length) {
+            window.toastr?.info?.('尚有未处理消息，可使用增量回溯补齐。', '持续记忆', { preventDuplicates: true });
+        }
 
         const currentScene = JSON.stringify(state.scene, null, 2);
 
@@ -270,6 +272,7 @@ export async function triggerAsyncDigest(force = false) {
         });
 
         // 执行提炼请求 (优先独立 API，或调用 generateRaw 纯净单轮接口，绝不附带污染历史与丢失的 reasoning_content)
+        if (!stillCurrent() || !getSettings().enabled) return { success: false, error: '会话或消息已变化，取消提炼' };
         const response = await executeDigestRequest(c, digestPrompt, settings);
         if (!response) {
             console.warn(`[${MODULE_NAME}] [Async] 静默提炼未收到有效回复`);
@@ -279,8 +282,8 @@ export async function triggerAsyncDigest(force = false) {
         // ══════════════════════════════════════════════════════════════════════
         // ★ P0-1 核心安全屏障：会话身份 + content_revision 双重版本一致性核验！
         // ══════════════════════════════════════════════════════════════════════
-        const finishChatId = getChatIdentifier(c);
-        if (finishChatId !== startChatId) {
+        const finishChatId = getChatIdentifier(getContext());
+        if (!stillCurrent() || !getSettings().enabled || finishChatId !== startChatId) {
             console.warn(`[${MODULE_NAME}] [会话隔离拦截] 检测到用户在提炼期间切换了会话 (${startChatId} -> ${finishChatId})，已丢弃旧结果！`);
             return { success: false, error: '提炼期间会话发生切换，已丢弃' };
         }
@@ -291,7 +294,7 @@ export async function triggerAsyncDigest(force = false) {
             return { success: false, error: '提炼期间内容被编辑，为防冲突已放弃提交' };
         }
 
-        const participants = getContextParticipants(c, currentState);
+        const participants = getContextParticipants(getContext(), currentState);
         const rawPayload = cleanAndParseJson(response);
 
         if (!rawPayload) {
@@ -311,6 +314,7 @@ export async function triggerAsyncDigest(force = false) {
             batchUpdate(() => {
                 currentState.turn_count = currentTurn;
                 currentState.last_digest_floor = currentTurn;
+                currentState.last_digest_message = win.end;
                 currentState.last_digest_time = new Date().toLocaleTimeString();
                 currentState.last_digest_summary = quietSummary;
                 currentState.last_digest_error = null;
@@ -336,6 +340,7 @@ export async function triggerAsyncDigest(force = false) {
                 const summary = applyExtractedData(payload, currentTurn);
                 currentState.turn_count = currentTurn;
                 currentState.last_digest_floor = currentTurn;
+                currentState.last_digest_message = win.end;
                 currentState.last_digest_time = new Date().toLocaleTimeString();
                 currentState.last_digest_rejections = payload.rejections || [];
                 currentState.last_digest_downgrades = payload.downgrades || [];
@@ -355,6 +360,7 @@ export async function triggerAsyncDigest(force = false) {
             // 检查是否达到长程记忆归并阈值 (由后台异步触发，不阻塞当前响应)
             if (settings.autoConsolidate !== false) {
                 setTimeout(() => {
+                    if (!stillCurrent() || !getSettings().enabled || getSettings().autoConsolidate === false) return;
                     triggerMemoryConsolidation(false).catch(err => {
                         console.error(`[${MODULE_NAME}] [Auto-Consolidate] 自动归并异常:`, err);
                     });
@@ -375,8 +381,8 @@ export async function triggerAsyncDigest(force = false) {
         console.error(`[${MODULE_NAME}] [Async] 后台提炼异常:`, e);
         const errorMessage = e.message || String(e);
         // 会话已切换时不得将旧请求的失败状态写入新聊天。
-        if (getChatIdentifier(c) === startChatId) {
-            const errorState = currentState || getState();
+        if (stillCurrent() && getSettings().enabled && currentState === getState()) {
+            const errorState = currentState;
             errorState.last_digest_error = errorMessage;
             saveCurrentState();
         } else {
@@ -384,7 +390,7 @@ export async function triggerAsyncDigest(force = false) {
         }
         return { success: false, error: errorMessage };
     } finally {
-        activeChatDigests.delete(startChatId);
+        activeChatDigests.delete(taskKey);
     }
 }
 
