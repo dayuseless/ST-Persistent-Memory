@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 模态对话框交互服务兼容门面 (Modals & Dialogs Facade, v0.1.60)
+ * ST-Persistent-Memory - 模态对话框交互服务兼容门面 (Modals & Dialogs Facade, v0.2.0)
  * 职责已按对话框领域拆分为：
  * - src/ui/modal-lore.js: 世界书同步与升格弹窗
  * - src/ui/modal-settings.js: 详细与高级参数设置弹窗

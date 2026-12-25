@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 插件配置读写与脱敏备份服务 (Settings Manager, v0.1.60)
+ * ST-Persistent-Memory - 插件配置读写与脱敏备份服务 (Settings Manager, v0.2.0)
  * 职责：
  * 1. 从 SillyTavern extensionSettings 与本地脱敏备份读取并补全默认配置 (getSettings)
  * 2. 提供配置增量更新契约 (updateSettings) 与章节协作 epoch 初始化联动

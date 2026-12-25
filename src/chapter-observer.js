@@ -1,4 +1,4 @@
-/** ST-Persistent-Memory v0.1.60: 章节协作后台观察与唤醒调度（实验，默认关闭）. */
+/** ST-Persistent-Memory v0.2.0: 章节协作后台观察与唤醒调度（实验，默认关闭）. */
 // ST 1.19 has no reliable post-save event for late preset metadata writes.
 // Timers only schedule checks; inspectChapter is the persistence gate.
 const WATCH_MS = 5 * 60 * 1000;

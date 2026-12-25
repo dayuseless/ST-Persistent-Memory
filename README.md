@@ -1,6 +1,6 @@
 # SillyTavern 持续记忆插件 (ST-Persistent-Memory)
 
-[![Version](https://img.shields.io/badge/version-v0.1.60-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
+[![Version](https://img.shields.io/badge/version-v0.2.0-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.12.0+-purple.svg)](https://github.com/SillyTavern/SillyTavern)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -59,7 +59,8 @@
   - `/inspect`：一键呼出即时注入透视镜；
   - `/digest`：立即在后台发起一次记忆提炼；
   - `/forget [--all] <关键词/ID>`：快速将某条记忆设为已证伪 (`refuted`) 并归档（带 `--all` 可批量证伪所有匹配记忆）；
-  - `/preset <流派名|list>`：一键套用 RP 玩法流派预设（如 `/preset romance`, `/preset 跑团`, `/preset mystery`, `/preset drama`）。
+  - `/preset <流派名|list>`：一键套用 RP 玩法流派预设（如 `/preset romance`, `/preset 跑团`, `/preset mystery`, `/preset drama`）；
+  - `/trace [--mem <ID>|mermaid|clear]`：一键打开「生成痕迹图谱」，可视化追溯单轮与跨轮注入召回、提炼落盘及记忆演化因果链（支持导出脱敏 JSON 与 Mermaid 图）。
 - 🔍 **HUD 记忆库实时模糊搜索栏 (`Instant Search`)**：在记忆流列表顶部提供实时搜索框，打字即刻按正文、角色名、触发词与世界书关联即时过滤。
 - 🌙 **沉睡休眠与刚唤醒直观视觉标记 (`Visual Lifecycle Indicators`)**：
   - **沉睡休眠状态**：长期闲置未提及的条目自动呈现静谧紫月药丸 (`pm-chip-dormant`) 与卡片微暗样式，清晰告知玩家该记忆正在休眠蓄势，等待剧情唤醒；
@@ -99,9 +100,20 @@
     - 演化血缘追溯：`getMemoryLineage(id)`；
     - 现场快照时光机：`getScene`, `updateScene`, `getSceneHistory`, `restoreSceneSnapshot`, `rollbackScene`；
     - 即时注入透视镜快照：`getLiveSnapshot()`；
+    - 生成痕迹与通道可观测性：`getGenerationTraces()`, `getTraceGraph(options)`, `exportTracePackage()`, `formatTraceMermaid(options)`, `openTraceModal(options)`, `getChannelStatus()`；
     - 流派预设：`getPresets()`, `applyPreset(presetId)`；
     - 本地算法工具包：`tokenizeCjkBigram`, `calculateBigramLexicalScore`, `reciprocalRankFusion`, `rankCandidatesWithRRF`。
   - **100% 纯本地运行保障**：杜绝非必要外部网络调用，保护用户隐私与 Token 额度。
+
+### 9. 生成痕迹图谱与真实通道可观测性 (Trace Graph & Channel Observability)
+- 🕸️ **生成痕迹追踪图谱 (`src/trace.js` / `src/ui/modal-trace.js`)**：
+  - 维护最近 40 轮有界环形追踪记录并静默持久化（不推进 `content_revision`、不重入 `onStateChange`）；
+  - 自动合并同楼层常规事件，并为 Swipe / Regenerate 构建同锚点平行分叉图谱；
+  - 跨轮关联「注入召回 / ACL 压制 / 唤醒 → 提炼通道 → 新增 / 融合 / 取代 / 流转 / L0 Diff → 记忆因果边」，提供原生纯 SVG 交互视图、单记忆聚焦高亮、脱敏 JSON 诊断包与 Mermaid `flowchart LR` 一键导出。
+- 📡 **提炼与向量真实通道可观测性 + 双轨 API 诊断 (`src/channel-status.js`)**：
+  - 完整记录提炼实际执行通道（独立代理/直连 vs 酒馆原生 `generateRaw` / `generateQuietPrompt`）与 Embedding 执行通道（外部向量 vs 本地向量降级），并跨重载持久化；
+  - 设置面板新增**双轨 API 诊断**，将独立端点与酒馆原生主模型分离探测，彻底消除“降级成功却误判独立 API 已连通”的诊断盲区；
+  - HUD 侧边栏新增实时通道健康横幅与顶栏降级/异常徽章，支持一键重试提炼与直达最近生成痕迹。
 
 ---
 
@@ -119,7 +131,7 @@
 
 ### 方式二：手动离线包安装
 
-1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.1.60.zip`。
+1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.2.0.zip`。
 2. 解压到 SillyTavern 的扩展目录中：
    ```text
    SillyTavern/public/scripts/extensions/third-party/ST-Persistent-Memory/
@@ -201,13 +213,13 @@ window.__persistentMemory.digestNow();
 
 ## 🧪 自动化测试与独立复现
 
-本插件随包提供完整的离线端到端测试工程（当前包含全部 207 项自动化测试用例，按被测源码模块拆分为 16 个测试套件，附微型运行环境 Mock；权威项数以 `npm test` 末行输出为准）。任何审计人员或开发者均可在下载或解压本插件后直接独立运行核验：
+本插件随包提供完整的离线端到端测试工程（当前包含全部 221 项自动化测试用例，按被测源码模块拆分为 18 个测试套件，附微型运行环境 Mock；权威项数以 `npm test` 末行输出为准）。任何审计人员或开发者均可在下载或解压本插件后直接独立运行核验：
 
 ```bash
 # 进入插件根目录
 cd ST-Persistent-Memory
 
-# 运行全量 207 项自动化回归测试矩阵（可用 --suite <套件名> 单独诊断）
+# 运行全量 221 项自动化回归测试矩阵（可用 --suite <套件名> 单独诊断）
 npm test
 # 或者使用 node 原生直接执行：
 node test/test-matrix.mjs
@@ -255,11 +267,29 @@ node test/test-matrix.mjs
 - **T157 ~ T167 (v0.1.53–v0.1.56 准入降级、亲历三态与现推在场)**：单聊 NPC 记忆降级为本局当事人共享与诊断留痕、`witness` 主角亲历三态过滤、可执行 `fix` 压制诊断、单聊现推在场与群聊严格核验；
 - **T169 ~ T190 (v0.1.57–v0.1.59 取代血缘、缓冲层与群聊 ACL 收口)**：`supersedes` 双向取代边与规则 E 复活门禁、楼层正序注入与 Warm Buffer 缓冲层、长文本墓碑与血缘一致性、群聊权威名单防单聊兜底污染及 SDK `updateSettings` 布尔返回契约（注：T168 为预留跳号，从未存在）；
 - **T191 ~ T196 (v0.1.60 会话隔离与提炼窗口对齐)**：受监控消息范围防篡改、跨会话切回防旧请求复活、角色卡独立持久化键、摘要窗口重叠与长消息预算推进、连续用户消息游标续接；
-- **T197 ~ T208 (v0.1.60 章节协作与旧楼事件替换边界回归)**：角色全名主体校验、否定/条件/假设/数量时间/疑问句保护、旧转述复核隔离、同页切档防重复调用模型与 Node 定时器 `unref` 正常退出。
+- **T197 ~ T208 (v0.1.60 章节协作与旧楼事件替换边界回归)**：角色全名主体校验、否定/条件/假设/数量时间/疑问句保护、旧转述复核隔离、同页切档防重复调用模型与 Node 定时器 `unref` 正常退出；
+- **T209 (v0.2.0 架构解耦与零循环依赖守卫)**：全仓 56 个运行时源码模块静态依赖图零环校验 + Phase 1–4 拆分模块对外兼容门面 100% 物理同源重导出核验；
+- **T210 ~ T217 (v0.2.0 生成痕迹追踪图谱)**：40 轮有界环形保留与静默保存、同楼层合并与 Swipe/Regenerate 平行分叉、四段全链路埋点、伴随标签回滚一致性、跨轮记忆因果 DAG 与聚焦高亮、脱敏 JSON / Mermaid 导出、SVG XSS 防御与 `/trace` 指令、SDK 零网络深拷贝隔离；
+- **T218 ~ T222 (v0.2.0 真实通道可观测性与双轨诊断)**：Embedding 执行通道遥测与跨重载持久化、独立端点 vs 酒馆原生双轨连通性诊断、统一通道健康聚合快照、HUD 状态条一键重试/追踪跳转与 XSS 防御、SDK `getChannelStatus()` 契约。
 
 ---
 
 ## 📝 版本历史
+
+### v0.2.0 (架构全面解耦、生成痕迹追踪图谱与真实通道可观测性；221 项测试)
+
+- **Phase 1–4 模块架构全面解耦与零循环依赖拓扑（T209）**：
+  - 消除全仓全部 4 处循环依赖，将原臃肿核心按单一职责拆分为 **56 个无环 ESM 运行时模块**（`store`/`settings`/`memory-ops`/`memory-match`/`memory-lifecycle`/`normalizers`/`digest-shared`，`vector`/`embedding-client`/`retrieval`，`injector-format`/`injector-select`，`acl-participants`/`acl-ingress`/`acl-egress`，以及 UI 拆分为 `modal-lore`/`modal-settings`/`modal-inspector`/`modal-lineage`/`modal-trace` 与 `panel-diagnostics`/`panel-memories`/`panel-scene`/`panel-settings`）。
+  - 原入口门面（`state.js`、`acl.js`、`semantic.js`、`injector.js`、`ui.js`、`modal.js`、`extractor.js`）保持 100% 物理同源重导出，外部脚本与既有集成零破坏迁移。
+- **生成痕迹追踪图谱（Generation Trace Graph，T210–T217）**：
+  - 新增 `src/trace.js` 与 `src/ui/modal-trace.js`，支持最近 40 轮有界环形留痕与静默持久化（不推进 `content_revision`、不重入状态监听器）。
+  - 同楼层常规流程自动合并去重，Swipe / Regenerate 形成同锚点平行分叉；跨轮串联「注入召回 / ACL 压制 / 唤醒 → 提炼通道 → 落盘变更 / L0 Diff → 记忆因果边（`born_to_recall` / `recall_to_mutate` / `supersede`）」。
+  - 提供纯 SVG 交互图谱弹窗、单记忆聚焦高亮、脱敏 JSON 诊断包与 Mermaid `flowchart LR` 一键导出；新增第 7 个原生斜杠指令 `/trace`、HUD 顶部图谱入口及 SDK 追踪接口（`getGenerationTraces` / `getTraceGraph` / `exportTracePackage` / `formatTraceMermaid` / `openTraceModal`）。
+- **提炼与 Embedding 真实通道可观测性 + 双轨 API 诊断（T218–T222）**：
+  - 新增 `src/channel-status.js`，完整追踪提炼通道与 Embedding 执行通道（`custom_api` / `local_fallback` / `local` / `disabled`），并将 Embedding 降级遥测跨重载持久化。
+  - 新增 `testTavernNativeConnection()` 与 `runDualTrackDiagnostics()` 双轨连通性诊断，明确区分自定义独立端点与酒馆原生主模型接口，杜绝降级成功被误判为独立 API 已连通。
+  - HUD 侧边栏新增实时通道状态横幅、顶栏降级/异常徽章、`立即重试提炼` 与 `查看最近生成痕迹` 快捷按钮；新增 SDK `getChannelStatus()` 只读脱敏接口。
+- **验证边界**：全量离线自动化测试 **221 / 221 PASS（18 个套件，0 FAIL）**，纯 Node PKZIP 打包并经 EOCD、POSIX 路径、CRC-32 与 Python `zipfile -t` 完整性校验。
 
 ### v0.1.60 (会话隔离、持久化对齐与实验性章节协作/旧楼事件替换；207 项测试)
 

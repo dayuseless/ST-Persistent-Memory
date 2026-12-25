@@ -1,7 +1,7 @@
 # 自动化测试结构
 
 原 156 项测试曾全部堆在单个 `test-matrix.mjs`（8478 行 / 547 KB），改一个模块要读整份文件。
-现按**被测源码模块**拆分为 16 个套件，保留原有用例执行顺序。
+现按**被测源码模块**拆分为 18 个套件，保留原有用例执行顺序。
 
 ## 目录
 
@@ -10,11 +10,11 @@ test/
 ├── harness.mjs              宿主 mock（localStorage / window / 上下文）+ 用例注册表 + 执行器
 ├── test-matrix.mjs          入口：按全局序号串起全部套件
 └── suites/
-    ├── 01-state-core.mjs            36 项  状态机 / 持久化 / 事务 / 生命周期      src/state.js
+    ├── 01-state-core.mjs            36 项  状态机 / 持久化 / 事务 / 生命周期      src/state.js (store/settings/memory-ops)
     ├── 02-migration-io.mjs          13 项  迁移载入 / 导入导出 / 备份兼容        src/migration.js
-    ├── 03-acl-pov.mjs               35 项  权限路由 / 知情范围 / POV 双向校验    src/acl.js
-    ├── 04-injector-budget.mjs       16 项  注入引擎 / 模板 / Token 预算 / 唤醒    src/injector.js + prompt.js
-    ├── 05-semantic-retrieval.mjs     9 项  向量检索 / 融合打分 / 分词            src/semantic.js
+    ├── 03-acl-pov.mjs               35 项  权限路由 / 知情范围 / POV 双向校验    src/acl.js (participants/ingress/egress)
+    ├── 04-injector-budget.mjs       16 项  注入引擎 / 模板 / Token 预算 / 唤醒    src/injector.js (format/select) + prompt.js
+    ├── 05-semantic-retrieval.mjs     9 项  向量检索 / 融合打分 / 分词            src/semantic.js (vector/embedding/retrieval)
     ├── 06-extraction-pipeline.mjs   25 项  提炼 / 回溯 / 归并 / 落盘              src/extractor.js + backlog.js + consolidator.js + apply.js
     ├── 07-scene-timemachine.mjs      6 项  现场快照 / 时光机 / 回滚              src/scene.js
     ├── 08-worldbook.mjs             10 项  世界书关联 / 差量写回 / 升格           src/lorebook.js
@@ -25,11 +25,13 @@ test/
     ├── 13-packaging-integrity.mjs    4 项  打包 / CRC / 版本一致性 / 零环守卫  scripts/pack-zip.mjs + 全仓拓扑
     ├── 14-integration-e2e.mjs        1 项  全链路集成总成                       index.js
     ├── 15-closeout.mjs               6 项  会话归属 / 摘要窗口 / 游标           src/session.js + digest-window.js + backlog.js
-    └── 16-chapter-events.mjs        12 项  章节转述 / 旧楼替换 / 切档 / 定时器  src/chapter-*.js + event-projection.js
+    ├── 16-chapter-events.mjs        12 项  章节转述 / 旧楼替换 / 切档 / 定时器  src/chapter-*.js + event-projection.js
+    ├── 17-trace-graph.mjs            8 项  生成痕迹图谱 / 因果 DAG / Mermaid    src/trace.js + src/ui/modal-trace.js
+    └── 18-channel-observability.mjs  5 项  真实通道遥测 / 双轨诊断 / HUD 横幅  src/channel-status.js + api/embedding/diag
 ```
 
 拆分当时合计 156 项（T1–T156，与拆分前逐项对应，无删改、无合并）。此后每个版本持续追加
-回归用例，**当前全量 208 项**。单独运行章节与旧楼回归可使用 `node test/test-matrix.mjs --suite chapters`。
+回归用例，**当前全量 221 项**。单独运行章节与旧楼回归可使用 `node test/test-matrix.mjs --suite chapters`，生成痕迹与通道可观测性可使用 `--suite trace` / `--suite observability`。
 
 > 项数以 `npm test` 末行输出为唯一权威口径。本文件里的数字若与实际不一致，说明文档没跟上，
 > 应以实跑为准并顺手更新这里——不要反过来怀疑测试。
@@ -40,12 +42,12 @@ test/
 
 - **T168 不存在**，且从未在 git 历史中出现过（`git log -S "T168"` 为空）。它是编号预留后直接跳过的空位，
   不是被删除、合并或遗漏的用例。
-- 新增用例取"当前最大编号 + 1"（如 v0.1.57–0.1.60 依次追加至 T208），所以编号不连续属正常现象。
+- 新增用例取"当前最大编号 + 1"（如 v0.1.57–0.2.0 依次追加至 T222，因 T168 跳号共 221 项），所以编号不连续属正常现象。
 
 ## 运行
 
 ```bash
-npm test                          # 全量 208 项（权威口径）
+npm test                          # 全量 221 项（权威口径）
 node test/test-matrix.mjs --suite acl      # 只跑单个套件
 node test/test-matrix.mjs --list           # 列出全部用例与归属
 ```
