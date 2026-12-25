@@ -11,7 +11,7 @@
 
 import { MODULE_NAME, MEMORY_STATUS, MEMORY_LIFECYCLE } from './config.js';
 import { embeddingModelKey } from './vector.js';
-import { reindexMemories } from './embedding-client.js';
+import { reindexMemories, getLastEmbeddingExecutionInfo } from './embedding-client.js';
 import { watchSession } from './session.js';
 import { safeClone } from './normalizers.js';
 import { exportMemoryDataPackage, importMemoryDataPackage } from './migration.js';
@@ -232,15 +232,24 @@ export async function reindexAllMemories(force = false, onProgress = null) {
     }
     const result = await reindexMemories(draft, settings, onProgress);
     if (!isCurrent()) throw new Error('会话或记忆已变化，请在原会话重新索引');
+    const fallbackCount = settings.embeddingProvider === 'custom_api'
+        ? draft.filter(m => m.embedding_provider !== 'custom_api').length : 0;
     if (result.updated > 0) {
         batchUpdate(() => {
             for (const [i, m] of draft.entries()) {
                 const { embedding, embedding_hash, embedding_provider, embedding_model_key } = m;
                 Object.assign(s.memories[i], { embedding, embedding_hash, embedding_provider, embedding_model_key });
             }
+            s.last_embedding_provider = fallbackCount > 0 ? 'local_fallback' : (settings.embeddingProvider || 'local');
+            s.last_embedding_model = settings.embeddingProvider === 'custom_api'
+                ? (settings.embeddingModel || 'text-embedding-3-small')
+                : 'local-256d';
+            s.last_embedding_fallback_count = fallbackCount;
+            s.last_embedding_fallback_reason = fallbackCount > 0
+                ? (getLastEmbeddingExecutionInfo().fallbackReason || '外部 Embedding API 降级至本地向量')
+                : null;
         });
     }
-    result.fallback = settings.embeddingProvider === 'custom_api'
-        ? draft.filter(m => m.embedding_provider !== 'custom_api').length : 0;
+    result.fallback = fallbackCount;
     return result;
 }

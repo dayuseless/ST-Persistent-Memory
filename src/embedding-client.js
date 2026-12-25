@@ -22,6 +22,40 @@ export const DEFAULT_EMBEDDING_INITIAL_DELAY_MS = 400;
 export const DEFAULT_EMBEDDING_MAX_DELAY_MS = 5000;
 export const DEFAULT_BATCH_THROTTLE_MS = 50;
 
+let lastEmbeddingExecutionInfo = {
+    configuredProvider: null,
+    actualProvider: null,
+    model: null,
+    dimensions: null,
+    fallbackCount: 0,
+    fallbackReason: null,
+    latency: null,
+    timestamp: 0
+};
+
+/**
+ * 获取最近一次 Embedding 执行通道与降级遥测信息
+ */
+export function getLastEmbeddingExecutionInfo() {
+    return { ...lastEmbeddingExecutionInfo };
+}
+
+/**
+ * 重置 Embedding 执行遥测状态
+ */
+export function resetLastEmbeddingExecutionInfo() {
+    lastEmbeddingExecutionInfo = {
+        configuredProvider: null,
+        actualProvider: null,
+        model: null,
+        dimensions: null,
+        fallbackCount: 0,
+        fallbackReason: null,
+        latency: null,
+        timestamp: 0
+    };
+}
+
 /**
  * 通用 OpenAI 兼容 /embeddings 接口调用
  * 内置速率限制重试 (429 Backoff)、临时服务异常重试 (5xx) 与网络抖动自愈
@@ -132,24 +166,55 @@ export async function fetchApiEmbedding(texts, options = {}) {
  */
 export async function testEmbeddingApiConnection(options = {}) {
     const start = Date.now();
+    const targetModel = options.model || 'text-embedding-3-small';
     try {
         const testText = 'SillyTavern Persistent Memory Embedding Ping';
         const embeddings = await fetchApiEmbedding([testText], options);
         const latency = Date.now() - start;
 
         if (Array.isArray(embeddings) && embeddings.length > 0 && Array.isArray(embeddings[0])) {
+            lastEmbeddingExecutionInfo = {
+                configuredProvider: 'custom_api',
+                actualProvider: 'custom_api',
+                model: targetModel,
+                dimensions: embeddings[0].length,
+                fallbackCount: 0,
+                fallbackReason: null,
+                latency,
+                timestamp: Date.now()
+            };
             return {
                 success: true,
                 latency,
                 dimensions: embeddings[0].length,
-                model: options.model || 'text-embedding-3-small'
+                model: targetModel
             };
         }
+        lastEmbeddingExecutionInfo = {
+            configuredProvider: 'custom_api',
+            actualProvider: 'local_fallback',
+            model: targetModel,
+            dimensions: null,
+            fallbackCount: 1,
+            fallbackReason: 'API 返回的嵌入向量结构异常',
+            latency,
+            timestamp: Date.now()
+        };
         return {
             success: false,
             error: 'API 返回的嵌入向量结构异常'
         };
     } catch (err) {
+        lastEmbeddingExecutionInfo = {
+            configuredProvider: 'custom_api',
+            actualProvider: 'local_fallback',
+            model: targetModel,
+            dimensions: null,
+            fallbackCount: 1,
+            fallbackReason: err.message || String(err),
+            latency: Date.now() - start,
+            timestamp: Date.now()
+        };
         return {
             success: false,
             error: err.message || String(err)
@@ -163,14 +228,40 @@ export async function fetchQueryEmbedding(queryText, settings) {
     if (settings.embeddingProvider !== 'custom_api' || settings.externalQueryEnabled !== true ||
         settings.semanticRetrievalEnabled === false || !queryText) return null;
     const key = embeddingModelKey(settings);
-    const [vector] = await fetchApiEmbedding([queryText], {
-        apiUrl: settings.embeddingApiUrl || settings.customApiUrl,
-        apiKey: settings.embeddingApiKey || settings.customApiKey,
-        model: settings.embeddingModel || 'text-embedding-3-small',
-        timeoutMs: 4500, maxRetries: 0
-    });
-    return Array.isArray(vector) && vector.length && vector.every(Number.isFinite)
-        ? { key, vector, queryText } : null;
+    const model = settings.embeddingModel || 'text-embedding-3-small';
+    const start = Date.now();
+    try {
+        const [vector] = await fetchApiEmbedding([queryText], {
+            apiUrl: settings.embeddingApiUrl || settings.customApiUrl,
+            apiKey: settings.embeddingApiKey || settings.customApiKey,
+            model,
+            timeoutMs: 4500, maxRetries: 0
+        });
+        const valid = Array.isArray(vector) && vector.length && vector.every(Number.isFinite);
+        lastEmbeddingExecutionInfo = {
+            configuredProvider: 'custom_api',
+            actualProvider: valid ? 'custom_api' : 'local_fallback',
+            model,
+            dimensions: valid ? vector.length : null,
+            fallbackCount: valid ? 0 : 1,
+            fallbackReason: valid ? null : '查询向量响应格式无效',
+            latency: Date.now() - start,
+            timestamp: Date.now()
+        };
+        return valid ? { key, vector, queryText } : null;
+    } catch (err) {
+        lastEmbeddingExecutionInfo = {
+            configuredProvider: 'custom_api',
+            actualProvider: 'local_fallback',
+            model,
+            dimensions: null,
+            fallbackCount: 1,
+            fallbackReason: err.message || String(err),
+            latency: Date.now() - start,
+            timestamp: Date.now()
+        };
+        throw err;
+    }
 }
 
 /**
@@ -188,6 +279,7 @@ export async function reindexMemories(memories, settings = {}, onProgress = null
         return { total: memories.length, updated: 0 };
     }
 
+    const startedAt = Date.now();
     let updatedCount = 0;
 
     // 通道 1: 本地内置向量化引擎 (纯同步极速计算)
@@ -201,6 +293,16 @@ export async function reindexMemories(memories, settings = {}, onProgress = null
                 onProgress(i + 1, dirtyList.length);
             }
         }
+        lastEmbeddingExecutionInfo = {
+            configuredProvider: provider,
+            actualProvider: provider,
+            model: provider === 'local' ? 'local-256d' : null,
+            dimensions: provider === 'local' ? 256 : null,
+            fallbackCount: 0,
+            fallbackReason: null,
+            latency: Date.now() - startedAt,
+            timestamp: Date.now()
+        };
         return { total: memories.length, updated: updatedCount };
     }
 
@@ -212,6 +314,10 @@ export async function reindexMemories(memories, settings = {}, onProgress = null
         const batchThrottleMs = typeof settings.embeddingBatchThrottleMs === 'number'
             ? settings.embeddingBatchThrottleMs
             : DEFAULT_BATCH_THROTTLE_MS;
+
+        let fallbackCount = 0;
+        let lastFallbackReason = null;
+        let firstDims = null;
 
         // 批量分块请求 (每批 16 条)
         const BATCH_SIZE = 16;
@@ -232,6 +338,7 @@ export async function reindexMemories(memories, settings = {}, onProgress = null
                     const m = chunk[j];
                     if (getMemoryEmbeddingText(m) !== texts[j]) continue;
                     if (Array.isArray(vectors[j]) && vectors[j].length > 0 && vectors[j].every(Number.isFinite)) {
+                        if (firstDims === null) firstDims = vectors[j].length;
                         m.embedding = vectors[j];
                         m.embedding_hash = computeMemoryEmbeddingHash(m);
                         m.embedding_provider = 'custom_api';
@@ -241,14 +348,18 @@ export async function reindexMemories(memories, settings = {}, onProgress = null
                         // 单条降级
                         syncEnsureLocalEmbedding(m);
                         updatedCount++;
+                        fallbackCount++;
+                        lastFallbackReason = lastFallbackReason || '外部 Embedding 返回无效向量结构';
                     }
                 }
             } catch (err) {
                 console.warn(`[${MODULE_NAME}] [Semantic] 外部 Embedding API 调用失败，自动降级为本地向量引擎:`, err.message);
+                lastFallbackReason = err.message || String(err);
                 // 批次降级为本地向量
                 for (const m of chunk) {
                     syncEnsureLocalEmbedding(m);
                     updatedCount++;
+                    fallbackCount++;
                 }
             }
 
@@ -261,6 +372,16 @@ export async function reindexMemories(memories, settings = {}, onProgress = null
                 await new Promise(r => setTimeout(r, batchThrottleMs));
             }
         }
+        lastEmbeddingExecutionInfo = {
+            configuredProvider: 'custom_api',
+            actualProvider: fallbackCount > 0 ? 'local_fallback' : 'custom_api',
+            model,
+            dimensions: firstDims ?? (fallbackCount > 0 ? 256 : null),
+            fallbackCount,
+            fallbackReason: fallbackCount > 0 ? lastFallbackReason : null,
+            latency: Date.now() - startedAt,
+            timestamp: Date.now()
+        };
         return { total: memories.length, updated: updatedCount };
     }
 

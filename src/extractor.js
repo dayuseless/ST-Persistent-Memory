@@ -6,7 +6,7 @@
 import { MODULE_NAME, MEMORY_TYPES, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_SCOPE } from './config.js';
 import { getState, getSettings, saveCurrentState, batchUpdate, getActiveWorldBookInfo, applyInactivitySleep } from './state.js';
 import { getContextParticipants, validateMemoryAcl, normalizeAndValidateMemory, checkAclEscalation, recordAclAudit, resolveCanonicalParticipant } from './acl.js';
-import { withTimeout, executeDigestRequest, testCustomApiConnection, getLastDigestExecutionInfo, DIGEST_REQUEST_TIMEOUT_MS, TEST_CONNECTION_TIMEOUT_MS } from './api.js';
+import { withTimeout, executeDigestRequest, testCustomApiConnection, testTavernNativeConnection, runDualTrackDiagnostics, getLastDigestExecutionInfo, DIGEST_REQUEST_TIMEOUT_MS, TEST_CONNECTION_TIMEOUT_MS } from './api.js';
 import {
     stripThinkingTags,
     repairTruncatedJson,
@@ -92,6 +92,8 @@ export {
     recordAclAudit,
     withTimeout,
     testCustomApiConnection,
+    testTavernNativeConnection,
+    runDualTrackDiagnostics,
     executeDigestRequest,
     getLastDigestExecutionInfo,
     DIGEST_REQUEST_TIMEOUT_MS,

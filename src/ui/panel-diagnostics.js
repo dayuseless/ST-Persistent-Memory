@@ -65,3 +65,57 @@ export function renderAdmissionDiagnostics(state) {
                 </details>
             </div>`;
 }
+
+const CHANNEL_STATUS_THEME = {
+    healthy: { dot: '#10b981', bg: 'rgba(16, 185, 129, 0.07)', border: '#bbf7d0', text: '#065f46' },
+    degraded: { dot: '#f59e0b', bg: 'rgba(245, 158, 11, 0.09)', border: '#fde68a', text: '#92400e' },
+    error: { dot: '#ef4444', bg: 'rgba(239, 68, 68, 0.09)', border: '#fecaca', text: '#991b1b' },
+    idle: { dot: '#94a3b8', bg: '#f8fafc', border: '#e2e8f0', text: '#475569' },
+    disabled: { dot: '#94a3b8', bg: '#f8fafc', border: '#e2e8f0', text: '#64748b' }
+};
+
+/**
+ * 渲染提炼与 Embedding 真实执行通道可观测性状态条
+ * 显式呈现后端代理/主模型降级、Embedding 本地降级状态、以及一键重试/跳转 Trace 入口
+ *
+ * @param {object} snapshot - 来自 getChannelObservabilitySnapshot()
+ * @returns {string} HTML 片段
+ */
+export function renderChannelStatusBanner(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return '';
+    const d = snapshot.digest || {};
+    const e = snapshot.embedding || {};
+    const overallTheme = CHANNEL_STATUS_THEME[snapshot.overallHealth] || CHANNEL_STATUS_THEME.idle;
+    const digestTheme = CHANNEL_STATUS_THEME[d.status] || CHANNEL_STATUS_THEME.idle;
+    const embTheme = CHANNEL_STATUS_THEME[e.status] || CHANNEL_STATUS_THEME.idle;
+
+    const showRetry = Boolean(d.canRetry && (d.status === 'error' || d.status === 'degraded'));
+    const showTraceBtn = Boolean(d.lastTraceId);
+
+    return `
+        <div class="pm-channel-banner" style="background: ${overallTheme.bg}; border: 1px solid ${overallTheme.border}; border-radius: 7px; padding: 7px 10px; margin-bottom: 8px; font-size: 11px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; flex: 1;">
+                    <span style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: ${digestTheme.dot}; flex-shrink: 0;"></span>
+                    <span style="font-weight: 700; color: #0f172a;">提炼通道:</span>
+                    <span style="color: ${digestTheme.text}; font-weight: 600;">${escapeHtml(d.providerLabel || '尚未执行')}</span>
+                    ${d.model ? `<span style="color: #64748b;">(${escapeHtml(d.model)})</span>` : ''}
+                    ${typeof d.lastDurationMs === 'number' ? `<span style="color: #64748b;">${Number(d.lastDurationMs)}ms</span>` : ''}
+                </div>
+                <div style="display: flex; gap: 5px; align-items: center; flex-shrink: 0;">
+                    ${showRetry ? `<button type="button" id="pm-btn-retry-digest" class="pm-btn-sm" style="padding: 2px 7px; font-size: 10px; background: #fff; border: 1px solid #fca5a5; color: #b91c1c; border-radius: 4px; cursor: pointer;" title="立即使用当前配置重新触发一次后台提炼"><i class="fa-solid fa-rotate-right"></i> 重试提炼</button>` : ''}
+                    ${showTraceBtn ? `<button type="button" id="pm-btn-open-trace-from-diag" data-trace-id="${escapeHtml(d.lastTraceId)}" class="pm-btn-sm" style="padding: 2px 7px; font-size: 10px; background: #fff; border: 1px solid #cbd5e1; color: #0369a1; border-radius: 4px; cursor: pointer;" title="在生成痕迹追踪图谱中定位本轮执行详情"><i class="fa-solid fa-diagram-project"></i> 追踪</button>` : ''}
+                </div>
+            </div>
+            ${d.lastError ? `<div style="margin-top: 3px; color: #b91c1c; font-size: 10.5px; word-break: break-word;"><i class="fa-solid fa-circle-xmark"></i> ${escapeHtml(d.lastError)}</div>` : (d.fallbackReason ? `<div style="margin-top: 3px; color: #92400e; font-size: 10.5px; word-break: break-word;"><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(d.fallbackReason)}</div>` : '')}
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 5px; padding-top: 5px; border-top: 1px dashed rgba(148, 163, 184, 0.35);">
+                <span style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: ${embTheme.dot}; flex-shrink: 0;"></span>
+                <span style="font-weight: 700; color: #0f172a;">向量引擎:</span>
+                <span style="color: ${embTheme.text}; font-weight: 600;">${escapeHtml(e.providerLabel || '内置本地向量 (256D)')}</span>
+                ${e.model ? `<span style="color: #64748b;">(${escapeHtml(e.model)})</span>` : ''}
+                <span style="color: #64748b; margin-left: auto; font-size: 10px;">外部 ${Number(e.externalVectorCount || 0)} · 本地 ${Number(e.localVectorCount || 0)}</span>
+            </div>
+            ${e.status === 'degraded' ? `<div style="margin-top: 2px; color: #92400e; font-size: 10.5px; word-break: break-word;"><i class="fa-solid fa-circle-info"></i> 外部 Embedding 已降级本地向量 (${Number(e.fallbackCount || 0)} 条${e.fallbackReason ? ': ' + escapeHtml(e.fallbackReason) : ''})</div>` : ''}
+        </div>
+    `;
+}

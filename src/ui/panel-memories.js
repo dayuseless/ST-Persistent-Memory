@@ -19,7 +19,10 @@ import { renderMemoryCard } from './cards.js';
 import { showSyncLoreModal, showPromoteLoreModal } from './modal-lore.js';
 import { showInjectionInspectorModal } from './modal-inspector.js';
 import { showMemoryLineageModal } from './modal-lineage.js';
-import { renderAdmissionDiagnostics } from './panel-diagnostics.js';
+import { showGenerationTraceModal } from './modal-trace.js';
+import { renderAdmissionDiagnostics, renderChannelStatusBanner } from './panel-diagnostics.js';
+import { getChannelObservabilitySnapshot } from '../channel-status.js';
+import { triggerAsyncDigest } from '../extractor.js';
 
 let memoryFilter = 'active'; // 'active' | 'dormant' | 'archived' | 'all'
 let lorebookFilter = '';     // '' (全部) | '__unlinked__' (未关联) | '<entry_name>'
@@ -107,6 +110,8 @@ export function renderMemoriesTab({ c, state, settings }) {
                 <span class="pm-stat-value pm-text-sky">~${activeTokenEstimate} <span style="font-size: 11px; font-weight: 500; color: #64748b;">/ ${settings.maxTotalMemoryTokens || 450}T</span></span>
             </div>
         </div>
+
+        ${renderChannelStatusBanner(getChannelObservabilitySnapshot({ c, state, settings }))}
 
         <!-- P0 实时搜索框与批量管理条 -->
         <div class="pm-search-wrap pm-mb-8">
@@ -762,6 +767,33 @@ export function bindMemoriesTabEvents(container, { onRefresh, onRefreshDrawer } 
         const hasMemories = state.memories && state.memories.length > 0;
         const fromStart = !hasMemories || confirm('是否从第 1 条消息从头全量提炼？\n【确定】从头全量提炼 (推荐中途启用用户)\n【取消】仅补全未提炼的增量楼层');
         runBacklogDigestionUI(fromStart);
+    });
+
+    // 通道可观测性状态条：一键重试提炼 / 跳转生成痕迹图谱
+    container.querySelector('#pm-btn-retry-digest')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 重试中...';
+        }
+        try {
+            const res = await triggerAsyncDigest(true);
+            if (res?.success) {
+                window.toastr?.success?.(res.summary || '重试提炼完成', '持续记忆');
+            } else {
+                window.toastr?.warning?.(res?.error || '重试提炼未产生更新', '持续记忆');
+            }
+        } catch (err) {
+            window.toastr?.error?.('重试提炼失败: ' + err.message, '持续记忆');
+        } finally {
+            refresh();
+            refreshDrawer();
+        }
+    });
+
+    container.querySelector('#pm-btn-open-trace-from-diag')?.addEventListener('click', (e) => {
+        const traceId = e.currentTarget?.getAttribute('data-trace-id') || null;
+        showGenerationTraceModal({ selectedTraceId: traceId });
     });
 
     // 中止全量回溯

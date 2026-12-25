@@ -156,6 +156,10 @@ export function migrateLegacyState(stored, defaultState, context = null) {
         last_digest_provider: typeof stored.last_digest_provider === 'string' ? stored.last_digest_provider : null,
         last_digest_model: typeof stored.last_digest_model === 'string' ? stored.last_digest_model : null,
         last_digest_fallback_reason: typeof stored.last_digest_fallback_reason === 'string' ? stored.last_digest_fallback_reason : null,
+        last_embedding_provider: typeof stored.last_embedding_provider === 'string' ? stored.last_embedding_provider : null,
+        last_embedding_model: typeof stored.last_embedding_model === 'string' ? stored.last_embedding_model : null,
+        last_embedding_fallback_count: Number.isInteger(stored.last_embedding_fallback_count) && stored.last_embedding_fallback_count >= 0 ? stored.last_embedding_fallback_count : 0,
+        last_embedding_fallback_reason: typeof stored.last_embedding_fallback_reason === 'string' ? stored.last_embedding_fallback_reason : null,
         last_sync_error: stored.last_sync_error && typeof stored.last_sync_error === 'object'
             ? {
                 time: typeof stored.last_sync_error.time === 'string' ? stored.last_sync_error.time : '',

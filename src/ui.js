@@ -18,7 +18,8 @@ import { getLastInjectionSnapshot } from './injector.js';
 import { createFloatingButton, resetBubblePosition, setBubbleState, getBubbleState, resolveHostWindow, wakeBubble, scheduleBubbleRest } from './ui/bubble.js';
 import { createNativeExtensionDrawer, registerExtensionsMenuEntry, renderNativeDrawerContent, importSillyTavernApiConfig } from './ui/drawer.js';
 import { renderStatusBar, registerSceneMacros } from './ui/statusbar.js';
-import { renderAdmissionDiagnostics } from './ui/panel-diagnostics.js';
+import { renderAdmissionDiagnostics, renderChannelStatusBanner } from './ui/panel-diagnostics.js';
+import { getChannelObservabilitySnapshot } from './channel-status.js';
 import { renderMemoriesTab, bindMemoriesTabEvents } from './ui/panel-memories.js';
 import { renderSceneTab, bindSceneTabEvents } from './ui/panel-scene.js';
 import { renderSettingsTab, bindSettingsTabEvents } from './ui/panel-settings.js';
@@ -225,9 +226,16 @@ function renderPanelContent() {
         // 更新顶部 Header 状态胶囊
         const badgesEl = document.getElementById('pm-header-badges');
         if (badgesEl) {
+            const chSnap = getChannelObservabilitySnapshot({ state, settings });
+            const healthPill = chSnap.overallHealth === 'error'
+                ? '<span class="pm-hero-pill" style="background: rgba(239, 68, 68, 0.16); color: #dc2626; border-color: rgba(239, 68, 68, 0.35);">通道异常</span>'
+                : (chSnap.overallHealth === 'degraded'
+                    ? '<span class="pm-hero-pill" style="background: rgba(245, 158, 11, 0.16); color: #b45309; border-color: rgba(245, 158, 11, 0.35);">降级运行</span>'
+                    : '');
             badgesEl.innerHTML = `
                 <span class="pm-hero-pill">rev.<b>${state.state_revision || 0}</b></span>
                 <span class="pm-hero-pill"><b>${memories.length}</b> 条</span>
+                ${healthPill}
             `;
         }
 
@@ -256,6 +264,8 @@ function renderPanelContent() {
 
 export {
     renderAdmissionDiagnostics,
+    renderChannelStatusBanner,
+    getChannelObservabilitySnapshot,
     API_PRESETS,
     GAMEPLAY_PRESETS,
     applyGameplayPreset,

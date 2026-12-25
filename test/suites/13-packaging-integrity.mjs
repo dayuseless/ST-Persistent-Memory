@@ -26,6 +26,7 @@ import * as lorebookMod from '../../src/lorebook.js';
 import * as sceneMod from '../../src/scene.js';
 import * as digestSharedMod from '../../src/digest-shared.js';
 import * as extractorMod from '../../src/extractor.js';
+import * as apiMod from '../../src/api.js';
 import * as modalMod from '../../src/ui/modal.js';
 import * as modalLoreMod from '../../src/ui/modal-lore.js';
 import * as modalSettingsMod from '../../src/ui/modal-settings.js';
@@ -73,7 +74,7 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
     assert.ok(indexContent.includes('v0.1.60'), 'index.js 头部必须标注 v0.1.60');
     assert.ok(!indexContent.includes('v0.1.49'), 'index.js 严禁残留旧版本 v0.1.49 版本头');
 
-    // 5. 各核心模块头部注释版本检查 (39 个核心模块 + 15 个 UI 子模块 = 54 个模块)
+    // 5. 各核心模块头部注释版本检查 (40 个核心模块 + 15 个 UI 子模块 = 55 个模块)
     const checkModules = [
         'src/session.js',
         'src/normalizers.js',
@@ -113,6 +114,7 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
         'src/embedding-client.js',
         'src/retrieval.js',
         'src/trace.js',
+        'src/channel-status.js',
         'src/ui.js',
         'src/ui/common.js',
         'src/ui/cards.js',
@@ -374,4 +376,11 @@ test('T209: 运行时模块零循环依赖守卫与 Phase 2 解耦同源重导�
     assert.strictEqual(uiMod.showGenerationTraceModal, modalTraceMod.showGenerationTraceModal, 'ui.js 必须同源重导出 modal-trace.js 的 showGenerationTraceModal');
     assert.strictEqual(traceMod.normalizeGenerationTraces, normalizersMod.normalizeGenerationTraces, 'trace.js 必须同源重导出 normalizers.js 的 normalizeGenerationTraces');
     assert.strictEqual(traceMod.MAX_GENERATION_TRACES, normalizersMod.MAX_GENERATION_TRACES, 'trace.js 必须同源重导出 normalizers.js 的 MAX_GENERATION_TRACES');
+
+    // 7. 验证通道可观测性与双轨诊断重导出同源性契约
+    assert.strictEqual(semanticMod.getLastEmbeddingExecutionInfo, embeddingClientMod.getLastEmbeddingExecutionInfo, 'semantic.js 必须同源重导出 embedding-client.js 的 getLastEmbeddingExecutionInfo');
+    assert.strictEqual(semanticMod.resetLastEmbeddingExecutionInfo, embeddingClientMod.resetLastEmbeddingExecutionInfo, 'semantic.js 必须同源重导出 embedding-client.js 的 resetLastEmbeddingExecutionInfo');
+    assert.strictEqual(extractorMod.testTavernNativeConnection, apiMod.testTavernNativeConnection, 'extractor.js 必须同源重导出 api.js 的 testTavernNativeConnection');
+    assert.strictEqual(extractorMod.runDualTrackDiagnostics, apiMod.runDualTrackDiagnostics, 'extractor.js 必须同源重导出 api.js 的 runDualTrackDiagnostics');
+    assert.strictEqual(uiMod.renderChannelStatusBanner, panelDiagMod.renderChannelStatusBanner, 'ui.js 必须同源重导出 panel-diagnostics.js 的 renderChannelStatusBanner');
 }, 209);

@@ -31,7 +31,9 @@ export {
     fetchApiEmbedding,
     testEmbeddingApiConnection,
     fetchQueryEmbedding,
-    reindexMemories
+    reindexMemories,
+    getLastEmbeddingExecutionInfo,
+    resetLastEmbeddingExecutionInfo
 } from './embedding-client.js';
 
 export {

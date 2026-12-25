@@ -604,3 +604,126 @@ export async function testCustomApiConnection(overrideSettings = null, c = null)
         clearTimeout(timeoutId);
     }
 }
+
+/**
+ * 单独测试酒馆宿主原生主模型接口连通性 (generateRaw / generateQuietPrompt)
+ *
+ * @param {object|null} [c=null] - SillyTavern 上下文对象
+ * @returns {Promise<{ success: boolean, via: string|null, latency: number, reply?: string, error?: string }>}
+ */
+export async function testTavernNativeConnection(c = null) {
+    const context = c || (typeof window !== 'undefined' && window.SillyTavern?.getContext ? window.SillyTavern.getContext() : null);
+    const start = Date.now();
+
+    if (!context) {
+        return {
+            success: false,
+            via: null,
+            latency: 0,
+            error: '未检测到 SillyTavern 上下文'
+        };
+    }
+
+    if (typeof context.generateRaw === 'function') {
+        try {
+            const res = await withTimeout(
+                () => context.generateRaw({ prompt: 'Respond with the single word "OK".', responseLength: 16 }),
+                TEST_CONNECTION_TIMEOUT_MS,
+                '酒馆原生 generateRaw 连通测试',
+                null,
+                context
+            );
+            return {
+                success: true,
+                via: 'tavern_generateRaw',
+                latency: Date.now() - start,
+                reply: String(res || 'OK').slice(0, 40)
+            };
+        } catch (err) {
+            return {
+                success: false,
+                via: 'tavern_generateRaw',
+                latency: Date.now() - start,
+                error: err.message || String(err)
+            };
+        }
+    }
+
+    if (typeof context.generateQuietPrompt === 'function') {
+        try {
+            const res = await withTimeout(
+                () => context.generateQuietPrompt({ quietPrompt: 'Respond with the single word "OK".', responseLength: 16, removeReasoning: true }),
+                TEST_CONNECTION_TIMEOUT_MS,
+                '酒馆原生 generateQuietPrompt 连通测试',
+                null,
+                context
+            );
+            return {
+                success: true,
+                via: 'tavern_generateQuietPrompt',
+                latency: Date.now() - start,
+                reply: String(res || 'OK').slice(0, 40)
+            };
+        } catch (err) {
+            return {
+                success: false,
+                via: 'tavern_generateQuietPrompt',
+                latency: Date.now() - start,
+                error: err.message || String(err)
+            };
+        }
+    }
+
+    return {
+        success: false,
+        via: null,
+        latency: Date.now() - start,
+        error: '当前宿主未提供 generateRaw 或 generateQuietPrompt 接口'
+    };
+}
+
+/**
+ * 双轨并行连通性诊断：严格独立区分【自定义独立提炼 API】与【酒馆原生主模型接口】，杜绝混淆降级结论
+ *
+ * @param {object|null} [overrideSettings=null]
+ * @param {object|null} [c=null]
+ */
+export async function runDualTrackDiagnostics(overrideSettings = null, c = null) {
+    const settings = overrideSettings || getSettings();
+    const context = c || (typeof window !== 'undefined' && window.SillyTavern?.getContext ? window.SillyTavern.getContext() : null);
+    const customApiEnabled = Boolean(settings?.useCustomApi);
+
+    const customApi = customApiEnabled
+        ? await testCustomApiConnection(settings, context)
+        : { skipped: true, reason: '未开启独立提炼 API' };
+
+    const tavernNative = await testTavernNativeConnection(context);
+
+    let recommendation = '';
+    if (customApiEnabled) {
+        if (customApi.success && tavernNative.success) {
+            recommendation = `独立提炼 API (${customApi.via === 'proxy' ? '酒馆后端代理' : '前端直连'}) 与酒馆原生主模型均连通正常，双轨热备可用。`;
+        } else if (customApi.success && !tavernNative.success) {
+            recommendation = `独立提炼 API 连通正常，建议保持开启；酒馆原生接口不可用 (${tavernNative.error})。`;
+        } else if (!customApi.success && tavernNative.success) {
+            const detail = customApi.isCors ? 'CORS 跨域限制' : (customApi.isAuthError ? '401 密钥无效' : '独立端点故障');
+            recommendation = `独立 API 不可用 (${detail})，但酒馆原生通道 (${tavernNative.via}) 正常！建议取消勾选“启用独立提炼 API”或保持主模型降级兜底开启。`;
+        } else {
+            recommendation = '独立 API 与酒馆原生通道均测试未通过，请先检查酒馆主会话 API 连接设置。';
+        }
+    } else {
+        if (tavernNative.success) {
+            recommendation = `当前使用酒馆原生主模型通道 (${tavernNative.via}) 连通正常 (${tavernNative.latency}ms)，免填 Key 无 CORS 限制。`;
+        } else {
+            recommendation = `酒馆原生主模型通道不可用 (${tavernNative.error})，请检查酒馆主连接或开启独立提炼 API。`;
+        }
+    }
+
+    return {
+        timestamp: new Date().toISOString(),
+        customApiEnabled,
+        customApi,
+        tavernNative,
+        recommendation
+    };
+}

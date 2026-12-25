@@ -37,6 +37,7 @@ import {
 } from './state.js';
 import { getLastInjectionSnapshot } from './injector.js';
 import { getGenerationTraces, buildTraceGraph, exportTracePackage, formatTraceGraphMermaid } from './trace.js';
+import { getChannelObservabilitySnapshot } from './channel-status.js';
 import { GAMEPLAY_PRESETS, applyGameplayPreset } from './ui/common.js';
 import { formatSceneTemplate, renderStatusBarHtml, renderStatusBar } from './ui/statusbar.js';
 import { showGenerationTraceModal } from './ui/modal-trace.js';
@@ -176,6 +177,9 @@ export function buildGlobalApi() {
             showGenerationTraceModal(options || {});
             return true;
         },
+
+        // 提炼与向量通道实时可观测性状态 (0 网络、只读深拷贝、不含密钥)
+        getChannelStatus: () => safeClone(getChannelObservabilitySnapshot()),
 
         // 玩法流派预设
         getPresets: () => safeClone(GAMEPLAY_PRESETS),

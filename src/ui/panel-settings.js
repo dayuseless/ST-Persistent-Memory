@@ -7,12 +7,16 @@
 
 import { updateSettings, saveSettingsImmediately } from '../settings.js';
 import { exportMemoryData, importMemoryData } from '../memory-ops.js';
-import { testCustomApiConnection } from '../api.js';
+import { testCustomApiConnection, runDualTrackDiagnostics } from '../api.js';
+import { getChannelObservabilitySnapshot } from '../channel-status.js';
+import { triggerAsyncDigest } from '../extractor.js';
 import { watchSession } from '../session.js';
 import { GAMEPLAY_PRESETS, applyApiPreset, applyGameplayPreset, getContext, escapeHtml, restoreRecommendedDefaults } from './common.js';
 import { resetBubblePosition, resolveHostWindow, wakeBubble, scheduleBubbleRest } from './bubble.js';
 import { importSillyTavernApiConfig } from './drawer.js';
 import { showAdvancedSettingsModal } from './modal-settings.js';
+import { showGenerationTraceModal } from './modal-trace.js';
+import { renderChannelStatusBanner } from './panel-diagnostics.js';
 
 /**
  * 渲染设置与独立 API Tab HTML
@@ -73,6 +77,15 @@ export function renderSettingsTab({ settings }) {
             <div style="font-size: 12px; color: #475569; margin-bottom: 10px; line-height: 1.4;">
                 提炼任务走通用 OpenAI 格式专属 API 独立发送（完全支持 DeepSeek、OpenAI、Claude 代理、通义千问、硅基流动、本地 Ollama / LM Studio / vLLM 等所有兼容接口）。完全脱离酒馆主聊天链路，彻底根除 DeepSeek 思维链丢失 400 报错与主提示词干扰。
             </div>
+
+            ${renderChannelStatusBanner(getChannelObservabilitySnapshot({ settings }))}
+
+            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap;">
+                <button type="button" id="pm-btn-dual-diagnose" class="pm-btn-test" title="同时分别探测独立提炼 API 与酒馆原生主模型通道，清晰定位 CORS 与降级路径">
+                    <i class="fa-solid fa-stethoscope"></i> 双轨诊断 (独立 + 酒馆原生)
+                </button>
+            </div>
+            <div id="pm-dual-diag-result" style="display: none; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 11px; line-height: 1.5;"></div>
 
             <div id="pm-custom-api-fields" style="${settings.useCustomApi ? 'display: block;' : 'display: none;'}">
                 <div class="pm-input-row">
@@ -343,6 +356,68 @@ export function bindSettingsTabEvents(container, { onRefresh, onRefreshDrawer } 
             }
             window.toastr?.error?.(res.error, res.isCors ? 'API 跨域限制 (CORS)' : 'API 连接失败', { timeOut: res.isCors ? 10000 : 5000 });
         }
+    });
+
+    // 双轨诊断按钮 (独立 API vs 酒馆原生接口分别显式排查)
+    container.querySelector('#pm-btn-dual-diagnose')?.addEventListener('click', async (e) => {
+        syncHudApiInputs();
+        const btn = e.currentTarget;
+        const box = container.querySelector('#pm-dual-diag-result');
+        if (btn) btn.disabled = true;
+        if (box) {
+            box.style.display = 'block';
+            box.innerHTML = '<span style="color: #0284c7;"><i class="fa-solid fa-spinner fa-spin"></i> 正在并行探测独立 API 与酒馆原生主模型接口...</span>';
+        }
+        try {
+            const diag = await runDualTrackDiagnostics();
+            if (box) {
+                const cTrack = diag.customApi?.skipped
+                    ? `<span style="color: #64748b;">已跳过 (${escapeHtml(diag.customApi.reason || '未开启')})</span>`
+                    : (diag.customApi?.success
+                        ? `<span style="color: #059669; font-weight: 600;">通过 (${escapeHtml(diag.customApi.via || 'direct')}, ${Number(diag.customApi.latency || 0)}ms)</span>`
+                        : `<span style="color: #dc2626; font-weight: 600;">失败 (${escapeHtml(String(diag.customApi?.error || '未知错误').slice(0, 90))})</span>`);
+                const nTrack = diag.tavernNative?.success
+                    ? `<span style="color: #059669; font-weight: 600;">通过 (${escapeHtml(diag.tavernNative.via || 'native')}, ${Number(diag.tavernNative.latency || 0)}ms)</span>`
+                    : `<span style="color: #dc2626; font-weight: 600;">失败 (${escapeHtml(String(diag.tavernNative?.error || '不可用').slice(0, 90))})</span>`;
+                box.innerHTML = `
+                    <div><b>轨道 1 · 独立提炼 API:</b> ${cTrack}</div>
+                    <div><b>轨道 2 · 酒馆原生接口:</b> ${nTrack}</div>
+                    <div style="margin-top: 4px; color: #1e293b; border-top: 1px dashed #cbd5e1; padding-top: 4px;"><b>诊断建议:</b> ${escapeHtml(diag.recommendation || '')}</div>
+                `;
+            }
+        } catch (err) {
+            if (box) {
+                box.innerHTML = `<span style="color: #dc2626;">双轨诊断异常: ${escapeHtml(err.message || String(err))}</span>`;
+            }
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    });
+
+    container.querySelector('#pm-btn-retry-digest')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 重试中...';
+        }
+        try {
+            const res = await triggerAsyncDigest(true);
+            if (res?.success) {
+                window.toastr?.success?.(res.summary || '重试提炼完成', '持续记忆');
+            } else {
+                window.toastr?.warning?.(res?.error || '重试提炼未产生更新', '持续记忆');
+            }
+        } catch (err) {
+            window.toastr?.error?.('重试提炼失败: ' + err.message, '持续记忆');
+        } finally {
+            refresh();
+            refreshDrawer();
+        }
+    });
+
+    container.querySelector('#pm-btn-open-trace-from-diag')?.addEventListener('click', (e) => {
+        const traceId = e.currentTarget?.getAttribute('data-trace-id') || null;
+        showGenerationTraceModal({ selectedTraceId: traceId });
     });
 
     // P0 常用 API 预设快速填充按钮
