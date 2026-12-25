@@ -31,6 +31,7 @@ import {
     isDigestRunningFor
 } from './extractor.js';
 import { watchSession } from './session.js';
+import { collectEvents, eventInstructions, mergeEvents } from './event-projection.js';
 import { digestWindows } from './digest-window.js';
 import { triggerMemoryConsolidation } from './consolidator.js';
 
@@ -220,7 +221,7 @@ export async function triggerBacklogDigest(options = {}) {
                 fallbackParticipants: [c.name1, c.name2]
             })
                 .slice(-10)
-                .map(m => `(ID: ${m.id}) [${m.type}] [归属:${m.character || '公共'}] [范围:${m.scope}] ${String(m.content || '').slice(0, 90)}`)
+                .map(m => `(ID: ${m.id}) [${m.type}] [归属:${m.character || '公共'}] [范围:${m.scope}] ${m.chapter_origin ? m.content : String(m.content || '').slice(0, 90)}`)
                 .join('\n') || '（暂无活跃记忆）';
 
             let activeWbSection = '';
@@ -257,7 +258,7 @@ export async function triggerBacklogDigest(options = {}) {
             let response = null;
             try {
                 if (!valid()) return stop('会话或消息发生变化，回溯已停止');
-                response = await executeDigestRequest(c, digestPrompt, settings, task.controller.signal);
+                response = await executeDigestRequest(c, digestPrompt + eventInstructions(c, settings, batch), settings, task.controller.signal);
             } catch (reqErr) {
                 if (isAborted()) {
                     console.log(`[${MODULE_NAME}] [Backlog] 请求异常期间检测到任务已被用户中止`);
@@ -288,6 +289,10 @@ export async function triggerBacklogDigest(options = {}) {
 
             const participants = getContextParticipants(getContext(), latestState);
             const rawPayload = cleanAndParseJson(response);
+            const events = await collectEvents(c, settings, batch, unwrapJsonPayload(rawPayload));
+            if (!valid() || !getSettings().enabled || (latestState.content_revision || 0) !== batchStartRevision) {
+                return { success: false, aborted: true, reason: '会话或内容已变化' };
+            }
 
             if (!rawPayload) {
                 return stop('第 ' + (i + 1) + ' 批无法解析，未推进本批进度');
@@ -303,6 +308,7 @@ export async function triggerBacklogDigest(options = {}) {
                     latestState.turn_count = turnAtBatchEnd;
                     latestState.last_digest_floor = turnAtBatchEnd;
                     latestState.last_digest_message = batch.end;
+                    if (settings.autoHideCovered === true && !settings.chapterCooperation) mergeEvents(latestState, events, batch);
                     latestState.last_digest_time = new Date().toLocaleTimeString();
                     latestState.last_digest_summary = `历史回溯 (${i + 1}/${batches.length}): ${quietSummary}`;
                     latestState.last_digest_error = null;
@@ -330,6 +336,7 @@ export async function triggerBacklogDigest(options = {}) {
                     latestState.turn_count = turnAtBatchEnd;
                     latestState.last_digest_floor = turnAtBatchEnd;
                     latestState.last_digest_message = batch.end;
+                    if (settings.autoHideCovered === true && !settings.chapterCooperation) mergeEvents(latestState, events, batch);
                     latestState.last_digest_time = new Date().toLocaleTimeString();
                     latestState.last_digest_rejections = payload.rejections || [];
                     latestState.last_digest_downgrades = payload.downgrades || [];

@@ -145,6 +145,8 @@ export function migrateLegacyState(stored, defaultState, context = null) {
         scene: normalizeSceneState(stored.scene),
         scene_history: normalizeSceneHistory(stored.scene_history),
         memories: migratedMemories,
+        chapter_receipts: Array.isArray(stored.chapter_receipts) ? stored.chapter_receipts.filter(t => typeof t === 'string' && /^[a-f0-9]{64}$/.test(t)) : [],
+        floor_events: Array.isArray(stored.floor_events) ? stored.floor_events.filter(x => Number.isInteger(x?.index)).slice(-500) : [],
         turn_count: Number(stored.turn_count) || 0,
         last_digest_floor: Number(stored.last_digest_floor) || 0,
         last_digest_message: Number.isInteger(stored.last_digest_message) ? stored.last_digest_message : 0,

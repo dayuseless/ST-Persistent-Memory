@@ -12,6 +12,7 @@ import { MODULE_NAME, INJECT_KEY, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_SCOPE,
 import { getState, getSettings, saveCurrentState } from './state.js';
 import { buildQueryContext, calculateHybridMemoryScore, rankCandidatesWithRRF, embeddingModelKey, fetchQueryEmbedding } from './semantic.js';
 import { watchSession } from './session.js';
+import { chapterEvidence } from './chapter-coop.js';
 import { canRecipientAccessMemory } from './acl.js';
 
 function getContext() {
@@ -475,7 +476,12 @@ export function buildAndInjectMemoryPrompt(options = {}) {
         ? options.currentTurn
         : (Array.isArray(c?.chat) ? (c.chat.filter(m => !m.is_user).length || c.chat.length) : 0);
 
+    const supported = chapterEvidence(c);
     for (const mem of memories) {
+        if (!supported(mem)) {
+            suppressedCandidates.push({ mem, reason: '章节来源、完整原句或角色无法核对，仅留档', score: 0 });
+            continue;
+        }
         // 规则 0：血缘墓碑条目仅用于维系演化拓扑图谱，严禁参与任何阶段检索与提示词装载
         if (mem.is_tombstone) {
             suppressedCandidates.push({ mem, reason: '结项墓碑条目 (仅维系血缘拓扑)', score: 0 });

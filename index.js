@@ -3,6 +3,12 @@
  * 遵循现场快照 (L0 Resume) 与事件驱动记忆架构
  */
 
+import { armChapters, chapterTailMarker, cooperating, inspectChapter } from './src/chapter-coop.js';
+import { createChapterObserver, createChapterWake } from './src/chapter-observer.js';
+import { executeDigestRequest } from './src/api.js';
+import { addMemory, batchUpdate, saveCurrentState } from './src/state.js';
+import { isDigestRunningFor, isBacklogDigestRunning } from './src/extractor.js';
+import { installEventProjection } from './src/event-projection.js';
 import { MODULE_NAME, EXTENSION_VERSION } from './src/config.js';
 import { loadCurrentState, getSettings, getState, onStateChange } from './src/state.js';
 import { buildAndInjectMemoryPrompt, injectForMessage } from './src/injector.js';
@@ -123,6 +129,7 @@ async function init() {
     // 3. 初始化当前聊天的状态并执行初次注入
     try {
         loadCurrentState();
+        armChapters(getContext(), getSettings());
         renderStatusBar();
         if (getSettings().enabled) {
             buildAndInjectMemoryPrompt();
@@ -132,6 +139,7 @@ async function init() {
     }
 
     // 3. 监听切档与聊天载入事件
+    installEventProjection(c, () => window.SillyTavern.getContext(), getSettings, getState);
     const processedSyncMessages = new Set();
     const processedAsyncMessages = new Set();
     let pendingDigest = null;
@@ -155,7 +163,10 @@ async function init() {
         processedAsyncMessages.clear();
         pendingDigest = null;
         previewGeneration = false;
+        chapterObserver.stop();
         loadCurrentState();
+        armChapters(getContext(), getSettings());
+        scheduleChapter(getContext(), 'resume', true);
         renderStatusBar();
         if (getSettings().enabled) {
             buildAndInjectMemoryPrompt();
@@ -231,6 +242,41 @@ async function init() {
         pendingDigest = { key, done };
     }
 
+    const chapterObserver = createChapterObserver({
+        valid: run => run.stillHere() && cooperating(getContext(), getSettings()) &&
+            getSettings().chapterEpoch === run.epoch,
+        busy: () => isDigestRunningFor(getContext()) || isBacklogDigestRunning(),
+        inspect: run => inspectChapter(getContext(), {
+            settings: getSettings, context: getContext, state: getState,
+            batch: batchUpdate, add: addMemory,
+            save: () => {
+                if (run.saveRetried) return;
+                run.saveRetried = true;
+                saveCurrentState();
+            },
+            request: (ctx, prompt, settings) => executeDigestRequest({ ...ctx, generateQuietPrompt: undefined }, prompt, settings),
+        }),
+        warn: status => console.warn('[ST-PM] Chapter cooperation:', status),
+    });
+    function scheduleChapter(live, key, resume = false) {
+        if (!cooperating(live, getSettings()) || !getSettings().chapterEpoch) return;
+        chapterObserver.start({
+            key, stillHere: watchSession(live), epoch: getSettings().chapterEpoch,
+        }, { resume });
+    }
+    scheduleChapter(getContext(), 'resume', true);
+
+    createChapterWake({
+        sample: () => {
+            const settings = getSettings();
+            if (!settings.enabled || !settings.chapterCooperation || !settings.chapterEpoch) return null;
+            const live = getContext();
+            if (!cooperating(live, settings)) return null;
+            return { live, scope: JSON.stringify([sessionKey(live), settings.chapterEpoch]), tail: chapterTailMarker(live) };
+        },
+        wake: ({ live, scope, tail }) => scheduleChapter(live, JSON.stringify(["chapter", scope, tail])),
+    }).start();
+
     function consume(mesid, renderOnly) {
         const settings = getSettings();
         if (!settings.enabled || (renderOnly && settings.mode !== 'sync')) return;
@@ -240,7 +286,8 @@ async function init() {
         if (!msg || msg.is_user || msg.is_system || typeof msg.mes !== 'string') return;
         const key = getMessageFingerprint(live, id, msg);
         if (settings.mode === 'async') {
-            scheduleDigest(live, key, id);
+            if (cooperating(live, settings)) scheduleChapter(live, key);
+            else scheduleDigest(live, key, id);
             return;
         }
         if (settings.mode !== 'sync' || !SYNC_TAG_REGEX.test(msg.mes) || processedSyncMessages.has(key)) return;

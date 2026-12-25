@@ -43,10 +43,13 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
     assert.ok(indexContent.includes('v0.1.60'), 'index.js 头部必须标注 v0.1.60');
     assert.ok(!indexContent.includes('v0.1.49'), 'index.js 严禁残留旧版本 v0.1.49 版本头');
 
-    // 5. 各核心模块头部注释版本检查 (20 个核心模块 + 6 个 UI 子模块 = 26 个模块)
+    // 5. 各核心模块头部注释版本检查 (23 个核心模块 + 6 个 UI 子模块 = 29 个模块)
     const checkModules = [
         'src/session.js',
         'src/digest-window.js',
+        'src/chapter-coop.js',
+        'src/chapter-observer.js',
+        'src/event-projection.js',
         'src/acl.js',
         'src/api.js',
         'src/apply.js',

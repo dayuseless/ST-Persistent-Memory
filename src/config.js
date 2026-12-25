@@ -87,6 +87,9 @@ export const STATUS_BAR_PRESETS = {
 
 export const DEFAULT_SETTINGS = {
     enabled: true,
+    chapterCooperation: false,
+    autoHideCovered: false,
+    keepRecentFloors: 12,
     showFloatingBubble: true,  // 是否在屏幕上显示快捷悬浮球
     bubbleAutoDock: true,      // 悬浮球边缘吸附与静止半隐藏 (CatGod 风格抽屉拉手)
 

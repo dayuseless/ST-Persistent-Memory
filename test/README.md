@@ -1,7 +1,7 @@
 # 自动化测试结构
 
 原 156 项测试曾全部堆在单个 `test-matrix.mjs`（8478 行 / 547 KB），改一个模块要读整份文件。
-现按**被测源码模块**拆分为 15 个套件，执行序列与拆分前完全一致。
+现按**被测源码模块**拆分为 16 个套件，保留原有用例执行顺序。
 
 ## 目录
 
@@ -24,11 +24,12 @@ test/
     ├── 12-sdk-contract.mjs           5 项  外部 SDK 契约 / 状态所有权            src/sdk.js
     ├── 13-packaging-integrity.mjs    3 项  打包 / CRC / 版本一致性               scripts/pack-zip.mjs + manifest
     ├── 14-integration-e2e.mjs        1 项  全链路集成总成                       index.js
-    └── 15-closeout.mjs               6 项  会话归属 / 摘要窗口 / 游标           src/session.js + digest-window.js + backlog.js
+    ├── 15-closeout.mjs               6 项  会话归属 / 摘要窗口 / 游标           src/session.js + digest-window.js + backlog.js
+    └── 16-chapter-events.mjs        12 项  章节转述 / 旧楼替换 / 切档 / 定时器  src/chapter-*.js + event-projection.js
 ```
 
 拆分当时合计 156 项（T1–T156，与拆分前逐项对应，无删改、无合并）。此后每个版本持续追加
-回归用例，**当前全量 195 项**。
+回归用例，**当前全量 207 项**。单独运行章节与旧楼回归可使用 `node test/test-matrix.mjs --suite chapters`。
 
 > 项数以 `npm test` 末行输出为唯一权威口径。本文件里的数字若与实际不一致，说明文档没跟上，
 > 应以实跑为准并顺手更新这里——不要反过来怀疑测试。
@@ -39,12 +40,12 @@ test/
 
 - **T168 不存在**，且从未在 git 历史中出现过（`git log -S "T168"` 为空）。它是编号预留后直接跳过的空位，
   不是被删除、合并或遗漏的用例。
-- 新增用例取"当前最大编号 + 1"（如 v0.1.57–0.1.59 依次为 T169–T189），所以编号不连续属正常现象。
+- 新增用例取"当前最大编号 + 1"（如 v0.1.57–0.1.60 依次追加至 T208），所以编号不连续属正常现象。
 
 ## 运行
 
 ```bash
-npm test                          # 全量 195 项（权威口径）
+npm test                          # 全量 207 项（权威口径）
 node test/test-matrix.mjs --suite acl      # 只跑单个套件
 node test/test-matrix.mjs --list           # 列出全部用例与归属
 ```

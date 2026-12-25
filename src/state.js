@@ -52,6 +52,7 @@ export {
     importMemoryDataPackage
 };
 
+import { armChapters } from './chapter-coop.js';
 import { resetSession, sessionKey, watchSession } from './session.js';
 
 let stateCache = null;
@@ -369,7 +370,13 @@ export function updateSettings(patch) {
     if (!patch || typeof patch !== 'object') return false;
     const cleanPatch = typeof structuredClone === 'function' ? structuredClone(patch) : JSON.parse(JSON.stringify(patch));
     const settings = getSettings();
+    const starting = settings.chapterCooperation !== true || !settings.enabled || settings.mode !== 'async' || !settings.chapterEpoch;
+    delete cleanPatch.chapterEpoch;
     Object.assign(settings, cleanPatch);
+    if (settings.chapterCooperation === true && settings.enabled && settings.mode === 'async' && starting) {
+        settings.chapterEpoch = globalThis.crypto?.randomUUID?.() || Date.now().toString(36);
+        armChapters(getContext(), settings);
+    }
 
     if (settingsCache && settingsCache !== settings) {
         Object.assign(settingsCache, cleanPatch);
@@ -796,6 +803,8 @@ export function addMemory(item, options = {}) {
     const exactOnly = getSettings().activeGameplayPreset === 'mystery_detective';
     const numbers = text => JSON.stringify(text.match(/\d+(?:\.\d+)?/g) || []);
     for (const existing of s.memories) {
+        // Chapter reports must not merge with primary evidence or other chapters.
+        if (options.chapterOrigin || existing.chapter_origin) continue;
         // 规则 1：类型不一致绝对不合并
         if (existing.type !== targetType || candidate.supersedes?.includes(existing.id)) continue;
         if (content !== existing.content && (exactOnly || numbers(existing.content) !== numbers(content))) continue;
@@ -874,6 +883,7 @@ export function addMemory(item, options = {}) {
     const newItem = {
         id: 'mem-' + Date.now().toString(36) + '-' + Math.random().toString(36).substring(2, 6),
         type: targetType,
+        ...(options.chapterOrigin ? { chapter_origin: safeClone(options.chapterOrigin) } : {}),
         content: content,
         trigger_keys: newKeys,
         status: item.status || MEMORY_STATUS.TRIGGERED,

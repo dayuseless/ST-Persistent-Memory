@@ -32,7 +32,7 @@ export function buildConsolidationCandidateGroups(memories) {
     if (!Array.isArray(memories)) return [];
 
     const activeList = memories.filter(m =>
-        m && m.lifecycle === MEMORY_LIFECYCLE.ACTIVE && m.status === MEMORY_STATUS.TRIGGERED
+        m && !m.chapter_origin && m.lifecycle === MEMORY_LIFECYCLE.ACTIVE && m.status === MEMORY_STATUS.TRIGGERED
     );
 
     const groupMap = new Map();

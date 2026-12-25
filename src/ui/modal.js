@@ -315,6 +315,17 @@ export function showAdvancedSettingsModal(options = {}) {
                         </div>
                     </div>
 
+                    <div class="pm-section-card pm-mb-8">
+                        <label><input type="checkbox" id="pm-hide-covered" ${settings.autoHideCovered === true ? 'checked' : ''}> 自动隐藏 AI 上下文中的已覆盖旧楼</label>
+                        <label>保留最近楼数 <input type="number" id="pm-keep-floors" min="1" max="500" value="${Number(settings.keepRecentFloors) || 12}"></label>
+                        <small>仅普通单聊 Chat Completion。提炼后核对当前聊天存档，逐楼以已保存事件替代原文。聊天界面不变，缺证据保留原文。</small>
+                    </div>
+
+                    <div class="pm-section-card pm-mb-8">
+                        <label><input type="checkbox" id="pm-chapter-coop" ${settings.chapterCooperation === true ? 'checked' : ''}> Meowssiah 章节协作（实验）</label>
+                        <small>单聊异步模式下检查已存档的新章节，暂停按轮自动提炼和旧楼隐藏。只提取以角色全名为主语的完整原句，不追补旧章。无法核对来源、姓名或原句的旧转述仅留档。手动提炼仍可用。</small>
+                    </div>
+
                     <!-- 模块 3：提示词注入位置与格式模板 -->
                     <div class="pm-section-card pm-mb-8" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px;">
                         <div style="font-weight: 600; font-size: 12px; color: #0f172a; margin-bottom: 8px; display: flex; align-items: center; gap: 6px;">
@@ -646,6 +657,9 @@ export function showAdvancedSettingsModal(options = {}) {
         setVal('#pm-adv-max-pinned', DEFAULT_SETTINGS.maxPinnedCount);
         setVal('#pm-adv-max-triggered', DEFAULT_SETTINGS.maxTriggeredCount);
         setVal('#pm-adv-max-warm', DEFAULT_SETTINGS.maxWarmCount);
+        setChecked('#pm-chapter-coop', false);
+        setChecked('#pm-hide-covered', DEFAULT_SETTINGS.autoHideCovered);
+        setVal('#pm-keep-floors', DEFAULT_SETTINGS.keepRecentFloors);
         setVal('#pm-adv-warm-window', DEFAULT_SETTINGS.warmWindowTurns);
 
         setVal('#pm-adv-inject-pos', String(DEFAULT_SETTINGS.injectionPosition));
@@ -741,6 +755,9 @@ export function showAdvancedSettingsModal(options = {}) {
             maxTriggeredCount,
             maxWarmCount,
             warmWindowTurns,
+            chapterCooperation: mode === 'async' && modalEl.querySelector('#pm-chapter-coop')?.checked === true,
+            autoHideCovered: !(mode === 'async' && modalEl.querySelector('#pm-chapter-coop')?.checked) && modalEl.querySelector('#pm-hide-covered')?.checked === true,
+            keepRecentFloors: Math.max(1, Math.min(500, parseInt(modalEl.querySelector('#pm-keep-floors')?.value, 10) || 12)),
             injectionPosition,
             injectionDepth,
             injectionTemplate,

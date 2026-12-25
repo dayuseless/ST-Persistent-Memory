@@ -14,6 +14,7 @@ import { getContextParticipants } from './acl.js';
 import { cleanAndParseJson } from './parser.js';
 import { validateExtractedPayload } from './schema.js';
 import { SYNC_TAG_REGEX } from './prompt.js';
+import { chapterEvidence } from './chapter-coop.js';
 
 function getContext() {
     return window.SillyTavern?.getContext?.() ?? null;
@@ -32,9 +33,10 @@ export function filterMemoriesForDigest(memories, {
         ? sceneParticipants
         : [...conversationParticipants, ...fallbackParticipants];
     const activeChars = new Set(participants.filter(Boolean));
+    const supported = chapterEvidence(getContext());
 
     return (Array.isArray(memories) ? memories : []).filter(memory => {
-        if (memory.lifecycle !== MEMORY_LIFECYCLE.ACTIVE) return false;
+        if (memory.lifecycle !== MEMORY_LIFECYCLE.ACTIVE || !supported(memory)) return false;
         if (memory.scope === MEMORY_SCOPE.WORLD) return true;
         if (memory.scope === MEMORY_SCOPE.CHARACTER) {
             return Boolean(memory.character && activeChars.has(memory.character));

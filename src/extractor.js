@@ -95,6 +95,8 @@ export {
 };
 
 import { watchSession, sessionKey } from './session.js';
+import { cooperating } from './chapter-coop.js';
+import { collectEvents, eventInstructions, mergeEvents } from './event-projection.js';
 import { digestWindows } from './digest-window.js';
 
 function getContext() {
@@ -141,7 +143,7 @@ export async function triggerAsyncDigest(force = false) {
     const settings = getSettings();
 
     if (!c || !settings.enabled) return;
-    if (settings.mode !== 'async' && !force) return;
+    if (!force && (settings.mode !== 'async' || cooperating(c, settings))) return;
 
     const chat = c.chat;
     if (!Array.isArray(chat) || chat.length < 2) return;
@@ -239,7 +241,7 @@ export async function triggerAsyncDigest(force = false) {
             fallbackParticipants: [c.name1, c.name2]
         })
             .slice(-10)
-            .map(m => `(ID: ${m.id}) [${m.type}] [归属:${m.character || '公共'}] [范围:${m.scope}] ${String(m.content || '').slice(0, 90)}`)
+            .map(m => `(ID: ${m.id}) [${m.type}] [归属:${m.character || '公共'}] [范围:${m.scope}] ${m.chapter_origin ? m.content : String(m.content || '').slice(0, 90)}`)
             .join('\n') || '（暂无活跃记忆）';
 
         let activeWbSection = '';
@@ -273,7 +275,7 @@ export async function triggerAsyncDigest(force = false) {
 
         // 执行提炼请求 (优先独立 API，或调用 generateRaw 纯净单轮接口，绝不附带污染历史与丢失的 reasoning_content)
         if (!stillCurrent() || !getSettings().enabled) return { success: false, error: '会话或消息已变化，取消提炼' };
-        const response = await executeDigestRequest(c, digestPrompt, settings);
+        const response = await executeDigestRequest(c, digestPrompt + eventInstructions(c, settings, win), settings);
         if (!response) {
             console.warn(`[${MODULE_NAME}] [Async] 静默提炼未收到有效回复`);
             return { success: false, error: '模型未返回有效内容' };
@@ -283,7 +285,7 @@ export async function triggerAsyncDigest(force = false) {
         // ★ P0-1 核心安全屏障：会话身份 + content_revision 双重版本一致性核验！
         // ══════════════════════════════════════════════════════════════════════
         const finishChatId = getChatIdentifier(getContext());
-        if (!stillCurrent() || !getSettings().enabled || finishChatId !== startChatId) {
+        if (!stillCurrent() || !getSettings().enabled || (!force && cooperating(c, getSettings())) || finishChatId !== startChatId) {
             console.warn(`[${MODULE_NAME}] [会话隔离拦截] 检测到用户在提炼期间切换了会话 (${startChatId} -> ${finishChatId})，已丢弃旧结果！`);
             return { success: false, error: '提炼期间会话发生切换，已丢弃' };
         }
@@ -296,6 +298,10 @@ export async function triggerAsyncDigest(force = false) {
 
         const participants = getContextParticipants(getContext(), currentState);
         const rawPayload = cleanAndParseJson(response);
+        const events = await collectEvents(c, settings, win, unwrapJsonPayload(rawPayload));
+        if (!stillCurrent() || !getSettings().enabled || (currentState.content_revision || 0) !== startContentRevision) {
+            return { success: false, aborted: true, reason: '会话或内容已变化' };
+        }
 
         if (!rawPayload) {
             const rawSnippet = String(response || '').trim().replace(/[\r\n]+/g, ' ').slice(0, 100);
@@ -315,6 +321,7 @@ export async function triggerAsyncDigest(force = false) {
                 currentState.turn_count = currentTurn;
                 currentState.last_digest_floor = currentTurn;
                 currentState.last_digest_message = win.end;
+                if (settings.autoHideCovered === true && !settings.chapterCooperation) mergeEvents(currentState, events, win);
                 currentState.last_digest_time = new Date().toLocaleTimeString();
                 currentState.last_digest_summary = quietSummary;
                 currentState.last_digest_error = null;
@@ -341,6 +348,7 @@ export async function triggerAsyncDigest(force = false) {
                 currentState.turn_count = currentTurn;
                 currentState.last_digest_floor = currentTurn;
                 currentState.last_digest_message = win.end;
+                if (settings.autoHideCovered === true && !settings.chapterCooperation) mergeEvents(currentState, events, win);
                 currentState.last_digest_time = new Date().toLocaleTimeString();
                 currentState.last_digest_rejections = payload.rejections || [];
                 currentState.last_digest_downgrades = payload.downgrades || [];
