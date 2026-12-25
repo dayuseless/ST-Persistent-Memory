@@ -1,198 +1,32 @@
 /**
- * ST-Persistent-Memory - 记忆领域 CRUD、复活门禁与生命周期演化服务 (Memory Operations, v0.1.60)
+ * ST-Persistent-Memory - 记忆领域 CRUD、单条状态流转与兼容门面 (Memory Operations, v0.1.60)
  * 职责：
- * 1. 记忆准入、越权提权拦截、保守融合去重与双向取代指针构建 (addMemory / linkSupersedes)
- * 2. 退役条目复活门禁检测 (findDormantResurrectCandidate)
- * 3. 记忆编辑、删除、状态/类型轮转、生命周期流转与演化血缘追溯
- * 4. 终态记忆垃圾回收与血缘墓碑保留 (purgeArchivedMemories)
- * 5. 自动沉睡巡检 (applyInactivitySleep)、向量重建 (reindexAllMemories) 与备份导出导入封装
+ * 1. 单条记忆准入、越权提权拦截与保守融合去重 (addMemory)
+ * 2. 单条记忆编辑、删除、生命周期与状态/类型轮转 (updateMemory / deleteMemory / setMemoryLifecycle / cycle*)
+ * 3. 物理同源重导出 ./memory-match.js (复活门禁) 与 ./memory-lifecycle.js (回收/沉睡/血缘/导入导出/重建索引)
  */
 
 import { MODULE_NAME, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_TYPES, MEMORY_SCOPE } from './config.js';
-import { syncEnsureLocalEmbedding, reindexMemories, embeddingModelKey } from './semantic.js';
-import { getContextParticipants, normalizeAndValidateMemory, checkAclEscalation, recordAclAudit } from './acl.js';
-import { watchSession } from './session.js';
+import { syncEnsureLocalEmbedding } from './vector.js';
+import { getContextParticipants } from './acl-participants.js';
+import { normalizeAndValidateMemory, checkAclEscalation, recordAclAudit } from './acl-ingress.js';
 import { safeClone, sanitizeLorebookRef } from './normalizers.js';
-import { exportMemoryDataPackage, importMemoryDataPackage } from './migration.js';
-import { getState, saveCurrentState, batchUpdate, markContentDirty } from './store.js';
+import { getState, saveCurrentState, markContentDirty } from './store.js';
 import { getSettings } from './settings.js';
+import { calculateTextSimilarity, hasNegationWord, areSetsEqual, linkSupersedes } from './memory-match.js';
+
+export { findDormantResurrectCandidate } from './memory-match.js';
+export {
+    exportMemoryData,
+    importMemoryData,
+    purgeArchivedMemories,
+    applyInactivitySleep,
+    getMemoryLineage,
+    reindexAllMemories
+} from './memory-lifecycle.js';
 
 function getContext() {
     return window.SillyTavern?.getContext?.() ?? null;
-}
-
-/**
- * 归一化双文本相似度 [0.0, 1.0]
- */
-function calculateTextSimilarity(str1, str2) {
-    if (!str1 || !str2) return 0;
-    if (str1 === str2) return 1.0;
-    const s1 = String(str1).toLowerCase().replace(/\s+/g, '');
-    const s2 = String(str2).toLowerCase().replace(/\s+/g, '');
-    if (s1 === s2) return 1.0;
-
-    // 包含关系加权 (严格夹紧在 1.0 以内)
-    if (s1.includes(s2) || s2.includes(s1)) {
-        const ratio = Math.min(s1.length, s2.length) / Math.max(s1.length, s2.length);
-        return Math.min(1.0, ratio * 0.7 + 0.25);
-    }
-
-    const set1 = new Set();
-    for (let i = 0; i < s1.length - 1; i++) set1.add(s1.slice(i, i + 2));
-    const set2 = new Set();
-    for (let i = 0; i < s2.length - 1; i++) set2.add(s2.slice(i, i + 2));
-
-    if (set1.size === 0 || set2.size === 0) return 0;
-
-    let intersection = 0;
-    for (const item of set1) {
-        if (set2.has(item)) intersection++;
-    }
-
-    const dice = (2 * intersection) / (set1.size + set2.size);
-    return Math.max(0.0, Math.min(1.0, dice));
-}
-
-function hasNegationWord(text) {
-    if (!text || typeof text !== 'string') return false;
-    const s = text.toLowerCase();
-    // P2 改进：英文单词边界精准匹配 (避免 notable, nobody, normal 等误判)
-    if (/\b(not|never|no|deny|denies|denied|refuse|refuses|refused|cannot|can't|won't|don't|didn't|isn't|aren't)\b/i.test(s)) {
-        return true;
-    }
-    // 中文：排除常见非否定虚词“不仅”、“不只”、“不断”等，匹配真正否定动词/形容词组合
-    const cleanedZh = s.replace(/不仅|不只|不单|不断|不愧|不懈|无微不至|无所不在|无论/g, '');
-    const zhNegationRegex = /(?:[不没未非别无莫弗])[\u4e00-\u9fa5]/;
-    return zhNegationRegex.test(cleanedZh);
-}
-
-function areSetsEqual(arr1, arr2) {
-    const s1 = new Set(Array.isArray(arr1) ? arr1 : []);
-    const s2 = new Set(Array.isArray(arr2) ? arr2 : []);
-    if (s1.size !== s2.size) return false;
-    for (const item of s1) {
-        if (!s2.has(item)) return false;
-    }
-    return true;
-}
-
-/**
- * 复活阻断阈值：候选与已退役旧条目的相似度达到它，且候选未声明取代该条时，
- * 视为"把退役事实换个说法又塞回来"，不得以新的 active 条目入库。
- */
-const RESURRECT_SIMILARITY = 0.80;
-const RESURRECT_BLOCKING_LIFECYCLES = new Set([
-    MEMORY_LIFECYCLE.SUPERSEDED,
-    MEMORY_LIFECYCLE.REFUTED
-]);
-
-/**
- * 复活比对时的类型族（内部使用）。
- *
- * fact 与 statement 描述的都是"已经发生过的事"，区别只在于它是叙述还是某人亲口说的，
- * 因此同一个事实在这两者之间改写时仍算同一件事 —— 否则模型把旧 statement 换成
- * fact 重写一遍，就能绕开复活门禁（合并也会因"类型不一致"跳过，两边都不管）。
- * inference（主观推测）单独成族，保护认知演变轨迹；todo 同理。
- */
-const RESURRECT_TYPE_FAMILY = new Map([
-    [MEMORY_TYPES.FACT, 'assertion'],
-    [MEMORY_TYPES.STATEMENT, 'assertion']
-]);
-
-function areResurrectComparableTypes(a, b) {
-    if (a === b) return true;
-    const fa = RESURRECT_TYPE_FAMILY.get(a);
-    const fb = RESURRECT_TYPE_FAMILY.get(b);
-    return Boolean(fa) && fa === fb;
-}
-
-/**
- * 查找"已退役但仍与候选高度相似"的旧条目 (Dormant Resurrect Candidate)。
- *
- * 用途：在落库前挡住"被取代/被证伪的事实被重新提炼成一条全新条目"。
- * 注意这是纯文本判定，不依赖模型是否标注 supersedes；模型显式声明取代某条时，
- * 该条会被跳过（正规的换代路径）。
- *
- * @param {object} state - 记忆系统状态
- * @param {{content:string,type:string,scope:string,character?:string,known_by?:Array<string>,supersedes?:Array<string>}} candidate
- * @returns {object|null} 命中的旧条目（safeClone 前的原对象），没有则 null
- */
-export function findDormantResurrectCandidate(state, candidate) {
-    if (!state || !candidate || typeof candidate.content !== 'string' || !candidate.content.trim()) return null;
-    const declared = new Set(
-        Array.isArray(candidate.supersedes)
-            ? candidate.supersedes.filter(v => typeof v === 'string' && v.trim()).map(v => v.trim())
-            : []
-    );
-    const scope = candidate.scope;
-    const character = candidate.character || '';
-
-    for (const existing of state.memories || []) {
-        if (!existing || !RESURRECT_BLOCKING_LIFECYCLES.has(existing.lifecycle)) continue;
-        if (declared.has(existing.id)) continue;                 // 正规换代：允许
-        if (!areResurrectComparableTypes(existing.type, candidate.type)) continue; // 跨语义族不算同一事实
-        if ((existing.scope || '') !== (scope || '')) continue;   // 跨权限范围不算复活
-        if ((existing.character || '') !== character) continue;
-        if (scope === MEMORY_SCOPE.SHARED && !areSetsEqual(existing.known_by, candidate.known_by || [])) continue;
-
-        const comparisonText = getResurrectComparisonText(existing);
-        let sim = calculateTextSimilarity(comparisonText, candidate.content);
-        // 兼容 v0.1.58 已生成的 80 字墓碑摘要：旧数据无法还原完整原文，
-        // 额外与候选的等长前缀比对，避免长原文在清理归档后再次绕过门禁。
-        if (existing.is_tombstone && comparisonText && candidate.content.length > comparisonText.length) {
-            sim = Math.max(sim, calculateTextSimilarity(
-                comparisonText,
-                candidate.content.slice(0, comparisonText.length)
-            ));
-        }
-        if (sim >= RESURRECT_SIMILARITY) {
-            return { ...existing, _resurrectSimilarity: sim };
-        }
-    }
-    return null;
-}
-
-/**
- * 取用于复活相似度比对的历史文本（内部使用）。
- *
- * 墓碑条目的 content 在归档清理时会被改写成 `[已归档结项: 前30字]`，
- * 直接拿它比对会把相似度系统性拉低，让门禁对已归档的旧事实失效。
- * 因此优先使用 content_digest（原文摘要），其次才是 content。
- *
- * @param {object} mem
- * @returns {string}
- */
-function getResurrectComparisonText(mem) {
-    if (!mem) return '';
-    if (typeof mem.content_digest === 'string' && mem.content_digest.trim()) return mem.content_digest;
-    return typeof mem.content === 'string' ? mem.content : '';
-}
-
-/**
- * 建立取代关系的双向指针（内部使用）。
- *
- * 输入：状态、新条目 ID、候选声明的旧条目 ID 列表。
- * 行为：仅当旧条目存在且不等于新条目时，写 old.superseded_by = newId 并把旧条目置为 superseded；
- *       返回真正建立成功的 ID 列表，供新条目记录 supersedes（保证双向一致）。
- * 输出：string[] 成功联通的旧条目 ID。
- */
-function linkSupersedes(s, newId, supersedes) {
-    const linked = [];
-    if (!newId || !Array.isArray(supersedes)) return linked;
-    for (const oldId of supersedes) {
-        if (typeof oldId !== 'string' || !oldId.trim() || oldId === newId) continue;
-        const old = s.memories.find(m => m.id === oldId);
-        if (!old) continue;
-        // 已经被别的条目取代过：绝不改写指针。
-        // 否则上一个后继会从这条链上脱落（它的 supersedes 还指着 old，而 old 已指向别人），
-        // 血缘追溯在这里断掉，而且旧的 superseded_by 信息无法恢复。
-        if (old.superseded_by && old.superseded_by !== newId) continue;
-        old.superseded_by = newId;
-        old.lifecycle = MEMORY_LIFECYCLE.SUPERSEDED;
-        old.updated_at = new Date().toISOString();
-        linked.push(oldId);
-    }
-    return linked;
 }
 
 export function addMemory(item, options = {}) {
@@ -469,25 +303,6 @@ export function updateMemory(id, patch) {
     return safeClone(updated);
 }
 
-/**
- * 导出记忆与现场数据对象 (供备份与跨会话迁移)
- */
-export function exportMemoryData() {
-    return exportMemoryDataPackage(getState(), getContext());
-}
-
-/**
- * 导入并合并记忆数据
- * 支持策略：'merge' (合并去重) | 'replace' (全量覆盖)
- */
-export function importMemoryData(data, strategy = 'merge') {
-    return batchUpdate(() => {
-        const result = importMemoryDataPackage(data, strategy, getState(), null, getContext());
-        markContentDirty();
-        return result;
-    });
-}
-
 export function deleteMemory(id) {
     if (!id || typeof id !== 'string') return false;
     const s = getState();
@@ -513,139 +328,6 @@ export function deleteMemory(id) {
 }
 
 /**
- * 清理终态记忆 (完成已结项、已迭代或已证伪条目的垃圾回收，保护 active 活跃与常驻记忆)
- * 具备血缘墓碑机制 (Lineage Tombstone)：对于参与演化树拓扑的条目保留轻量级墓碑，
- * 剔除文本详情与向量以释放空间，同时确保 getMemoryLineage 血缘图谱不会发生分支断裂。
- */
-export function purgeArchivedMemories() {
-    return batchUpdate(() => {
-        const s = getState();
-
-        // 收集所有血缘引用关系，确保演化拓扑不被破坏
-        const referencedInConsolidated = new Set();
-        const referencedAsSuperseded = new Set();
-        for (const m of s.memories) {
-            if (Array.isArray(m.consolidated_from)) {
-                for (const cid of m.consolidated_from) {
-                    if (cid && typeof cid === 'string') referencedInConsolidated.add(cid.trim());
-                }
-            }
-            if (m.superseded_by && typeof m.superseded_by === 'string') {
-                referencedAsSuperseded.add(m.superseded_by.trim());
-            }
-            // 正向取代边也属于血缘挂靠：即使旧数据缺反向 superseded_by，
-            // 也不能在清理时把前驱或后继直接物理删除。
-            if (Array.isArray(m.supersedes)) {
-                for (const sid of m.supersedes) {
-                    if (sid && typeof sid === 'string') referencedAsSuperseded.add(sid.trim());
-                }
-            }
-        }
-
-        const nextMemories = [];
-        let purgedCount = 0;
-        let tombstonedCount = 0;
-
-        for (const m of s.memories) {
-            if (m.status === MEMORY_STATUS.PINNED) {
-                nextMemories.push(m);
-                continue;
-            }
-
-            // 严格基于生命周期判定终态，严禁误删仅处于 status=archived 检索休眠但事实仍有效的条目
-            const isTerminal = m.lifecycle === MEMORY_LIFECYCLE.COMPLETED ||
-                               m.lifecycle === MEMORY_LIFECYCLE.SUPERSEDED ||
-                               m.lifecycle === MEMORY_LIFECYCLE.REFUTED;
-
-            if (!isTerminal) {
-                nextMemories.push(m);
-                continue;
-            }
-
-            // 判断该终态记忆是否参与血缘演化树 (作为归并来源、被取代前身、或自身已有归并来源/取代指向)
-            const hasLineageTies = referencedInConsolidated.has(m.id) ||
-                                   referencedAsSuperseded.has(m.id) ||
-                                   (Array.isArray(m.consolidated_from) && m.consolidated_from.length > 0) ||
-                                   (Array.isArray(m.supersedes) && m.supersedes.length > 0) ||
-                                   Boolean(m.superseded_by);
-
-            if (hasLineageTies) {
-                // 保留轻量级血缘墓碑 (Lineage Tombstone)：剥离文本详情与向量，保留拓扑关联
-                const tombstone = {
-                    id: m.id,
-                    type: m.type,
-                    scope: m.scope,
-                    character: m.character,
-                    known_by: m.known_by,
-                    floor: m.floor || 0,
-                    status: MEMORY_STATUS.ARCHIVED,
-                    lifecycle: m.lifecycle,
-                    content: m.is_tombstone ? m.content : `[已归档结项: ${m.content ? m.content.slice(0, 30) : m.id}]`,
-                    // 复活门禁要拿原文做相似度比对：墓碑 content 已被改写成"[已归档结项: 前30字]"，
-                    // 直接拿它比会把相似度拉低到门禁之下，等于给复活开绿灯。这里保留原文（上限 400 字）供比对；
-                    // 旧的 80 字摘要由 findDormantResurrectCandidate 的等长前缀比对兼容。
-                    content_digest: m.content_digest || (m.is_tombstone ? m.content_digest : (m.content || '').slice(0, 400)) || undefined,
-                    trigger_keys: [],
-                    embedding: null,
-                    embedding_hash: null,
-                    consolidated_from: m.consolidated_from,
-                    supersedes: m.supersedes,
-                    superseded_by: m.superseded_by,
-                    is_tombstone: true,
-                    purged_at: m.purged_at || new Date().toISOString(),
-                    created_at: m.created_at,
-                    updated_at: new Date().toISOString()
-                };
-                nextMemories.push(tombstone);
-                tombstonedCount++;
-            } else {
-                // 无任何血缘挂靠的孤立终态条目，彻底物理移除
-                purgedCount++;
-            }
-        }
-
-        s.memories = nextMemories;
-        if (purgedCount > 0 || tombstonedCount > 0) markContentDirty();
-        return { success: true, removed: purgedCount, tombstoned: tombstonedCount, remaining: s.memories.length };
-    });
-}
-
-/**
- * 记忆长周期衰减与自动沉睡巡检引擎 (Inactivity Dormancy Engine)
- * 当某些细节记忆经历多轮对话 (autoSleepTurns) 从未被上下文提及或激活，
- * 自动将其置为 MEMORY_STATUS.ARCHIVED (沉睡休眠)，退出日常活跃池。
- */
-export function applyInactivitySleep(currentTurn, overrideSettings = null) {
-    const settings = overrideSettings || getSettings();
-    if (settings.autoSleepEnabled === false) return { sleptCount: 0 };
-
-    const sleepTurns = Math.max(5, Number(settings.autoSleepTurns) || 20);
-    const s = getState();
-    let sleptCount = 0;
-
-    for (const mem of s.memories) {
-        // 仅处理处于 active 生命周期且 status 为 triggered 的非常驻条目
-        if (mem.lifecycle === MEMORY_LIFECYCLE.ACTIVE && mem.status === MEMORY_STATUS.TRIGGERED) {
-            const lastActive = Number.isInteger(mem.last_activated_floor)
-                ? mem.last_activated_floor
-                : (Number.isInteger(mem.floor) ? mem.floor : 0);
-            if (currentTurn - lastActive >= sleepTurns) {
-                mem.status = MEMORY_STATUS.ARCHIVED;
-                mem.last_woken_floor = null;
-                mem.updated_at = new Date().toISOString();
-                sleptCount++;
-                console.log(`[${MODULE_NAME}] [Auto-Sleep] 记忆 [${mem.id}] 超过 ${sleepTurns} 轮未命中 (最后活跃: 楼层 ${lastActive}, 当前: 楼层 ${currentTurn})，已自动转入沉睡休眠`);
-            }
-        }
-    }
-
-    if (sleptCount > 0) {
-        saveCurrentState();
-    }
-    return { sleptCount };
-}
-
-/**
  * 显式更新条目生命周期状态 (completed / superseded / refuted)
  */
 export function setMemoryLifecycle(id, newLifecycle) {
@@ -656,41 +338,6 @@ export function setMemoryLifecycle(id, newLifecycle) {
         lifecycle: newLifecycle,
         status: newLifecycle === MEMORY_LIFECYCLE.ACTIVE ? MEMORY_STATUS.TRIGGERED : MEMORY_STATUS.ARCHIVED
     });
-}
-
-/**
- * 获取指定记忆的演化血缘追溯 (Memory Evolution Lineage)
- * 包括：
- * 1. memory: 目标记忆本体
- * 2. ancestors: 该记忆由哪些历史原始条目归并提炼而来 (consolidated_from)
- * 3. supersededBy: 该记忆被哪条后续宏观事实所取代 (superseded_by)
- * 4. successors: 下游将当前记忆列为归并源的宏观条目
- */
-export function getMemoryLineage(id) {
-    if (!id || typeof id !== 'string') return null;
-    const s = getState();
-    const target = (s.memories || []).find(m => m.id === id);
-    if (!target) return null;
-
-    const ancestors = (Array.isArray(target.consolidated_from) ? target.consolidated_from : [])
-        .map(aid => (s.memories || []).find(m => m.id === aid))
-        .filter(Boolean);
-
-    let supersededBy = null;
-    if (target.superseded_by) {
-        supersededBy = (s.memories || []).find(m => m.id === target.superseded_by) || null;
-    }
-
-    const successors = (s.memories || []).filter(m =>
-        Array.isArray(m.consolidated_from) && m.consolidated_from.includes(id)
-    );
-
-    return {
-        memory: target,
-        ancestors,
-        supersededBy,
-        successors
-    };
 }
 
 export function cycleMemoryStatus(id) {
@@ -728,38 +375,4 @@ export function cycleMemoryType(id) {
     syncEnsureLocalEmbedding(item);
     markContentDirty();
     saveCurrentState();
-}
-
-/**
- * 重新为所有记忆建立向量索引 (支持强行重建与增量更新)
- */
-export async function reindexAllMemories(force = false, onProgress = null) {
-    const s = getState();
-    const current = watchSession(getContext());
-    const revision = s.content_revision;
-    const settings = { ...getSettings() };
-    const isCurrent = () => {
-        if (!current() || getState() !== s || s.content_revision !== revision) return false;
-        const now = getSettings();
-        return now.enabled === settings.enabled && now.embeddingProvider === settings.embeddingProvider &&
-            embeddingModelKey(now) === embeddingModelKey(settings);
-    };
-    settings.isCurrent = isCurrent;
-    const draft = safeClone(s.memories);
-    if (force) {
-        for (const m of draft) m.embedding = null;
-    }
-    const result = await reindexMemories(draft, settings, onProgress);
-    if (!isCurrent()) throw new Error('会话或记忆已变化，请在原会话重新索引');
-    if (result.updated > 0) {
-        batchUpdate(() => {
-            for (const [i, m] of draft.entries()) {
-                const { embedding, embedding_hash, embedding_provider, embedding_model_key } = m;
-                Object.assign(s.memories[i], { embedding, embedding_hash, embedding_provider, embedding_model_key });
-            }
-        });
-    }
-    result.fallback = settings.embeddingProvider === 'custom_api'
-        ? draft.filter(m => m.embedding_provider !== 'custom_api').length : 0;
-    return result;
 }

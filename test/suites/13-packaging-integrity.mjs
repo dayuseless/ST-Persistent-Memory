@@ -39,6 +39,12 @@ import * as embeddingClientMod from '../../src/embedding-client.js';
 import * as retrievalMod from '../../src/retrieval.js';
 import * as injectorMod from '../../src/injector.js';
 import * as injectorFormatMod from '../../src/injector-format.js';
+import * as aclMod from '../../src/acl.js';
+import * as aclParticipantsMod from '../../src/acl-participants.js';
+import * as aclIngressMod from '../../src/acl-ingress.js';
+import * as aclEgressMod from '../../src/acl-egress.js';
+import * as memoryMatchMod from '../../src/memory-match.js';
+import * as memoryLifecycleMod from '../../src/memory-lifecycle.js';
 
 useSuite('packaging');
 
@@ -65,7 +71,7 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
     assert.ok(indexContent.includes('v0.1.60'), 'index.js 头部必须标注 v0.1.60');
     assert.ok(!indexContent.includes('v0.1.49'), 'index.js 严禁残留旧版本 v0.1.49 版本头');
 
-    // 5. 各核心模块头部注释版本检查 (33 个核心模块 + 14 个 UI 子模块 = 47 个模块)
+    // 5. 各核心模块头部注释版本检查 (38 个核心模块 + 14 个 UI 子模块 = 52 个模块)
     const checkModules = [
         'src/session.js',
         'src/normalizers.js',
@@ -75,6 +81,9 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
         'src/chapter-observer.js',
         'src/event-projection.js',
         'src/acl.js',
+        'src/acl-participants.js',
+        'src/acl-ingress.js',
+        'src/acl-egress.js',
         'src/api.js',
         'src/apply.js',
         'src/consolidator.js',
@@ -87,6 +96,8 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
         'src/store.js',
         'src/settings.js',
         'src/memory-ops.js',
+        'src/memory-match.js',
+        'src/memory-lifecycle.js',
         'src/state.js',
         'src/extractor.js',
         'src/parser.js',
@@ -336,5 +347,21 @@ test('T209: 运行时模块零循环依赖守卫与 Phase 2 解耦同源重导�
     }
     for (const sym of ['escapeXmlText', 'escapeXmlAttr', 'MEMORY_DATA_NOTICE', 'SYNC_PROTOCOL_TEXT', 'PROMPT_HEADER', 'PROMPT_DIVIDER', 'MEMORY_SECTION_HEADER', 'COMPACT_SYNC_PROTOCOL_TEXT', 'getTemplateEnvelope', 'estimateTokens', 'getMemoryPrefix', 'formatMemoryLine', 'assembleSceneLines']) {
         assert.strictEqual(injectorMod[sym], injectorFormatMod[sym], `injector.js 必须同源重导出 injector-format.js 的 ${sym}`);
+    }
+
+    // 5. 验证 Phase 4 ACL 与记忆 CRUD 拆分模块对外兼容门面 100% 物理同源重导出
+    for (const sym of ['getContextParticipants', 'resolveCanonicalParticipant']) {
+        assert.strictEqual(aclMod[sym], aclParticipantsMod[sym], `acl.js 必须同源重导出 acl-participants.js 的 ${sym}`);
+    }
+    for (const sym of ['normalizeWitness', 'validateMemoryAcl', 'normalizeAndValidateMemory', 'checkAclEscalation', 'recordAclAudit']) {
+        assert.strictEqual(aclMod[sym], aclIngressMod[sym], `acl.js 必须同源重导出 acl-ingress.js 的 ${sym}`);
+    }
+    assert.strictEqual(aclMod.canRecipientAccessMemory, aclEgressMod.canRecipientAccessMemory, 'acl.js 必须同源重导出 acl-egress.js 的 canRecipientAccessMemory');
+    for (const sym of ['getContextParticipants', 'validateMemoryAcl', 'normalizeAndValidateMemory', 'checkAclEscalation', 'recordAclAudit', 'canRecipientAccessMemory']) {
+        assert.strictEqual(stateMod[sym], aclMod[sym], `state.js 必须同源重导出 acl.js 的 ${sym}`);
+    }
+    assert.strictEqual(memoryOpsMod.findDormantResurrectCandidate, memoryMatchMod.findDormantResurrectCandidate, 'memory-ops.js 必须同源重导出 memory-match.js 的 findDormantResurrectCandidate');
+    for (const sym of ['exportMemoryData', 'importMemoryData', 'purgeArchivedMemories', 'applyInactivitySleep', 'getMemoryLineage', 'reindexAllMemories']) {
+        assert.strictEqual(memoryOpsMod[sym], memoryLifecycleMod[sym], `memory-ops.js 必须同源重导出 memory-lifecycle.js 的 ${sym}`);
     }
 }, 209);
