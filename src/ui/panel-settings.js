@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - HUD 设置与 API 选项卡模块 (Panel Settings Tab, v0.2.1)
+ * ST-Persistent-Memory - HUD 设置与 API 选项卡模块 (Panel Settings Tab, v0.2.2)
  * 职责：
  * 1. 渲染全局开关、悬浮球设置、独立提炼 API 配置、全托管规则简报与数据导入导出面板 (renderSettingsTab)
  * 2. 绑定基础配置保存、API 预设、酒馆主配置同步/连通测试、玩法流派预设及 JSON 备份导入导出事件 (bindSettingsTabEvents)

@@ -1,5 +1,5 @@
 /**
- * SillyTavern 插件入口: 持续记忆 (Persistent Memory) v0.2.1
+ * SillyTavern 插件入口: 持续记忆 (Persistent Memory) v0.2.2
  * 遵循现场快照 (L0 Resume) 与事件驱动记忆架构
  */
 

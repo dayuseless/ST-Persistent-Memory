@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 即时注入透视镜模态对话框 (Injection Inspector Modal, v0.2.1)
+ * ST-Persistent-Memory - 即时注入透视镜模态对话框 (Injection Inspector Modal, v0.2.2)
  * 职责：
  * 1. 实时展现当前轮次实际注入给大模型的完整提示词文本、Token 预算拆解
  * 2. 呈现记忆激活评分细则、RRF 排名与拦截/压制归因审计

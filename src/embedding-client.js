@@ -1,5 +1,5 @@
 /**
- * 外部 Embedding API 客户端与向量批量索引模块 (v0.2.1)
+ * 外部 Embedding API 客户端与向量批量索引模块 (v0.2.2)
  *
  * 职责：
  * 1. 通用 OpenAI 兼容 /embeddings 批量接口调用（429/5xx 重试、Retry-After、超时与乱序防护）

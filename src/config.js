@@ -1,8 +1,8 @@
 /**
- * 持续记忆插件配置与常量定义 (v0.2.1)
+ * 持续记忆插件配置与常量定义 (v0.2.2)
  */
 
-export const EXTENSION_VERSION = '0.2.1';
+export const EXTENSION_VERSION = '0.2.2';
 export const MODULE_NAME = 'st_persistent_memory';
 export const INJECT_KEY = 'PERSISTENT_MEMORY_INJECT';
 

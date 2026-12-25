@@ -1,5 +1,5 @@
 /**
- * 注入提示词格式化与 Token 预算压缩模块 (v0.2.1)
+ * 注入提示词格式化与 Token 预算压缩模块 (v0.2.2)
  *
  * 职责：
  * 1. XML 安全转义与模板结构信封 (Standard / English / Compact / XML)

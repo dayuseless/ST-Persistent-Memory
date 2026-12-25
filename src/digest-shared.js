@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 提炼管道共享身份、轮次与并发锁模块 (Digest Shared, v0.2.1)
+ * ST-Persistent-Memory - 提炼管道共享身份、轮次与并发锁模块 (Digest Shared, v0.2.2)
  * 职责：
  * 1. 计算实际对话轮次 (getChatTurnCount)
  * 2. 提取全局稳定会话标识 (getChatIdentifier)

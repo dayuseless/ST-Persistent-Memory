@@ -1,6 +1,6 @@
 # SillyTavern 持续记忆插件 (ST-Persistent-Memory)
 
-[![Version](https://img.shields.io/badge/version-v0.2.1-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
+[![Version](https://img.shields.io/badge/version-v0.2.2-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.12.0+-purple.svg)](https://github.com/SillyTavern/SillyTavern)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -131,7 +131,7 @@
 
 ### 方式二：手动离线包安装
 
-1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.2.1.zip`。
+1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.2.2.zip`。
 2. 解压到 SillyTavern 的扩展目录中：
    ```text
    SillyTavern/public/scripts/extensions/third-party/ST-Persistent-Memory/
@@ -213,13 +213,13 @@ window.__persistentMemory.digestNow();
 
 ## 🧪 自动化测试与独立复现
 
-本插件随包提供完整的离线端到端测试工程（当前包含全部 224 项自动化测试用例，按被测源码模块拆分为 18 个测试套件，附微型运行环境 Mock；权威项数以 `npm test` 末行输出为准）。任何审计人员或开发者均可在下载或解压本插件后直接独立运行核验：
+本插件随包提供完整的离线端到端测试工程（当前包含全部 229 项自动化测试用例，按被测源码模块拆分为 18 个测试套件，附微型运行环境 Mock；权威项数以 `npm test` 末行输出为准）。任何审计人员或开发者均可在下载或解压本插件后直接独立运行核验：
 
 ```bash
 # 进入插件根目录
 cd ST-Persistent-Memory
 
-# 运行全量 224 项自动化回归测试矩阵（可用 --suite <套件名> 单独诊断）
+# 运行全量 229 项自动化回归测试矩阵（可用 --suite <套件名> 单独诊断）
 npm test
 # 或者使用 node 原生直接执行：
 node test/test-matrix.mjs
@@ -271,11 +271,25 @@ node test/test-matrix.mjs
 - **T209 (v0.2.0 架构解耦与零循环依赖守卫)**：全仓 56 个运行时源码模块静态依赖图零环校验 + Phase 1–4 拆分模块对外兼容门面 100% 物理同源重导出核验；
 - **T210 ~ T217 (v0.2.0 生成痕迹追踪图谱)**：40 轮有界环形保留与静默保存、同楼层合并与 Swipe/Regenerate 平行分叉、四段全链路埋点、伴随标签回滚一致性、跨轮记忆因果 DAG 与聚焦高亮、脱敏 JSON / Mermaid 导出、SVG XSS 防御与 `/trace` 指令、SDK 零网络深拷贝隔离；
 - **T218 ~ T222 (v0.2.0 真实通道可观测性与双轨诊断)**：Embedding 执行通道遥测与跨重载持久化、独立端点 vs 酒馆原生双轨连通性诊断、统一通道健康聚合快照、HUD 状态条一键重试/追踪跳转与 XSS 防御、SDK `getChannelStatus()` 契约；
-- **T223 ~ T225 (v0.2.1 真机回归修复)**：思考/推理模型主 API 防缩容与空回自愈重试恢复、`testTavernNativeConnection` 禁伪造空回成功、模态框 `z-index` 堆叠顺序与关闭总开关时透视镜预算同步。
+- **T223 ~ T225 (v0.2.1 真机回归修复)**：思考/推理模型主 API 防缩容与空回自愈重试恢复、`testTavernNativeConnection` 禁伪造空回成功、模态框 `z-index` 堆叠顺序与关闭总开关时透视镜预算同步；
+- **T226 ~ T230 (v0.2.2 体验升级与界面减负重排)**：智能自适应深浅色主题、400 字卡片/实时计数/主角亲历开关、单行紧凑通道条/暂停一键启用/空库引导、HUD 幽灵顶栏/Esc 快捷键/状态栏皮肤切换、无嵌套记忆列表与折叠管理抽屉及设置单行摘要。
 
 ---
 
 ## 📝 版本历史
+
+### v0.2.2 (自适应深浅色主题、HUD 界面减负与留白重排、400 字卡片与亲历标记；229 项测试)
+
+- **智能自适应深浅色主题 (`src/ui/common.js`, `style.css`, `src/ui/modal-*.js`, `T226`, `T229`)**：
+  - 新增三态外观开关（`自动跟随` / `浅色` / `暗夜`），通过测量宿主 CSS 变量与页面计算亮度自动跟随 SillyTavern 深浅主题，并在 HUD 顶栏、抽屉、悬浮球及五大模态框统一样式同步；补充顶栏「图谱 / 透视 / 提炼」短文字标签、全局 `Esc` 关闭弹窗/抽屉快捷键与状态栏皮肤一键切换。
+- **HUD 界面减负与留白重排 (`src/ui.js`, `src/ui/panel-*.js`, `style.css`, `T230`)**：
+  - 放宽桌面 HUD 抽屉至 `500px`、加大区块内边距与呼吸留白，移除顶栏内部 `rev.` 计数并采用无框幽灵按钮与细线激活选项卡；
+  - 消除记忆列表外层“框中套框”与嵌套滚动条，将三栏统计盒收敛为单行指标条，并将全选、世界书筛选、回溯提炼、宏观归并及卡片复选框收拢至按需展开的「管理」抽屉；
+  - 精简现场快照与设置页冗余嵌套框和 4 宫格说明文案，替换为对称 2×2 流派预设与单行实时参数摘要条，同时修复亮色模式下宿主 CSS 覆盖搜索框内底色的问题。
+- **卡片与新手引导体验升级 (`src/ui/cards.js`, `src/ui/panel-memories.js`, `src/ui/panel-diagnostics.js`, `T227`, `T228`)**：
+  - 手动新增与行内编辑字数上限放宽至 `400` 字并带实时字数统计；卡片新增可点击切换的主角未亲历 (`witness=false`) 徽章、亲历状态下拉选择器与轮次标签；
+  - 增加暂停态顶部一键启用条、零状态新手引导卡、默认折叠手动录入表单及正常态无框单行通道条（降级/异常态仍自动展开并保留一键重试）。
+- **验证边界**：全量离线测试 **229 / 229 PASS（18 个套件，0 FAIL）**，并在本地 SillyTavern 1.19.0 + Chrome 真机完成浅色/暗夜三选项卡排版、`Esc` 关闭、管理抽屉开关及无控制台新增报错核验。
 
 ### v0.2.1 (思考/推理模型主 API 防空回自愈、模态框层级与透视镜预算修复；224 项测试)
 

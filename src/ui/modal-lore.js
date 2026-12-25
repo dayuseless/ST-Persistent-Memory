@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 世界书同步与词条升格模态对话框 (Lore Modals, v0.2.1)
+ * ST-Persistent-Memory - 世界书同步与词条升格模态对话框 (Lore Modals, v0.2.2)
  * 职责：
  * 1. 同步记忆事实差量至既有世界书条目确认框 (showSyncLoreModal)
  * 2. 升格记忆为世界书独立新条目配置框 (showPromoteLoreModal)

@@ -51,28 +51,28 @@ import * as modalTraceMod from '../../src/ui/modal-trace.js';
 
 useSuite('packaging');
 
-test('T71: 全工程版本标识严格一致性核验 (manifest, config, package, index 与各模块头部统一为 0.2.1)', () => {
+test('T71: 全工程版本标识严格一致性核验 (manifest, config, package, index 与各模块头部统一为 0.2.2)', () => {
     const currentFile = fileURLToPath(import.meta.url);
     const rootDir = path.resolve(path.dirname(currentFile), '../../');
 
     // 1. manifest.json
     const manifestPath = path.join(rootDir, 'manifest.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    assert.strictEqual(manifest.version, '0.2.1', 'manifest.json 版本号应为 0.2.1');
+    assert.strictEqual(manifest.version, '0.2.2', 'manifest.json 版本号应为 0.2.2');
 
     // 2. src/config.js
-    assert.strictEqual(EXTENSION_VERSION, '0.2.1', 'config.js EXTENSION_VERSION 应为 0.2.1');
+    assert.strictEqual(EXTENSION_VERSION, '0.2.2', 'config.js EXTENSION_VERSION 应为 0.2.2');
 
     // 3. package.json
     const pkgPath = path.join(rootDir, 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-    assert.strictEqual(pkg.version, '0.2.1', 'package.json 版本号应为 0.2.1');
+    assert.strictEqual(pkg.version, '0.2.2', 'package.json 版本号应为 0.2.2');
 
     // 4. index.js
     const indexPath = path.join(rootDir, 'index.js');
     const indexContent = fs.readFileSync(indexPath, 'utf8');
-    assert.ok(indexContent.includes('v0.2.1'), 'index.js 头部必须标注 v0.2.1');
-    assert.ok(!indexContent.includes('v0.2.0') && !indexContent.includes('v0.1.60') && !indexContent.includes('v0.1.49'), 'index.js 严禁残留旧版本 v0.2.0 / v0.1.60 / v0.1.49 版本头');
+    assert.ok(indexContent.includes('v0.2.2'), 'index.js 头部必须标注 v0.2.2');
+    assert.ok(!indexContent.includes('v0.2.1') && !indexContent.includes('v0.2.0') && !indexContent.includes('v0.1.60') && !indexContent.includes('v0.1.49'), 'index.js 严禁残留旧版本 v0.2.1 / v0.2.0 / v0.1.60 / v0.1.49 版本头');
 
     // 5. 各核心模块头部注释版本检查 (40 个核心模块 + 15 个 UI 子模块 = 55 个模块)
     const checkModules = [
@@ -138,12 +138,12 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
         const content = fs.readFileSync(filePath, 'utf8');
         const first10Lines = content.split('\n').slice(0, 10).join('\n');
         assert.ok(
-            first10Lines.includes('v0.2.1') || first10Lines.includes('0.2.1'),
-            `${relPath} 头部注释必须包含 0.2.1 版本标识`
+            first10Lines.includes('v0.2.2') || first10Lines.includes('0.2.2'),
+            `${relPath} 头部注释必须包含 0.2.2 版本标识`
         );
         assert.ok(
-            !first10Lines.includes('0.2.0') && !first10Lines.includes('v0.2.0') && !first10Lines.includes('0.1.60') && !first10Lines.includes('v0.1.60') && !first10Lines.includes('0.1.49') && !first10Lines.includes('v0.1.49'),
-            `${relPath} 头部注释严禁残留旧版本 0.2.0 / 0.1.60 / 0.1.49`
+            !first10Lines.includes('0.2.1') && !first10Lines.includes('v0.2.1') && !first10Lines.includes('0.2.0') && !first10Lines.includes('v0.2.0') && !first10Lines.includes('0.1.60') && !first10Lines.includes('v0.1.60') && !first10Lines.includes('0.1.49') && !first10Lines.includes('v0.1.49'),
+            `${relPath} 头部注释严禁残留旧版本 0.2.1 / 0.2.0 / 0.1.60 / 0.1.49`
         );
     }
 }, 71);

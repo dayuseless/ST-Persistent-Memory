@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 详细与高级参数设置模态弹窗 (Advanced Settings Modal, v0.2.1)
+ * ST-Persistent-Memory - 详细与高级参数设置模态弹窗 (Advanced Settings Modal, v0.2.2)
  * 职责：
  * 1. 渲染完整详细模式调优界面（玩法流派预设、提炼节律、Token 预算与缓冲层、提示词模板、语义检索、长程归并/沉睡、世界书协同）
  * 2. 提供一键恢复推荐默认值与全量参数校验入库持久化

@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 记忆领域 CRUD、单条状态流转与兼容门面 (Memory Operations, v0.2.1)
+ * ST-Persistent-Memory - 记忆领域 CRUD、单条状态流转与兼容门面 (Memory Operations, v0.2.2)
  * 职责：
  * 1. 单条记忆准入、越权提权拦截与保守融合去重 (addMemory)
  * 2. 单条记忆编辑、删除、生命周期与状态/类型轮转 (updateMemory / deleteMemory / setMemoryLifecycle / cycle*)

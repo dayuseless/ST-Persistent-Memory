@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 提炼准入诊断渲染器 (Panel Diagnostics, v0.2.1)
+ * ST-Persistent-Memory - 提炼准入诊断渲染器 (Panel Diagnostics, v0.2.2)
  * 职责：
  * 渲染上一轮提炼产生的拦截/复活阻断/权限降级原因详情，便于用户在 HUD 内直接核对。
  */

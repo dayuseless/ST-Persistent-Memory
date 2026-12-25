@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 生成痕迹追踪图谱模态对话框 (Generation Trace Graph Modal, v0.2.1)
+ * ST-Persistent-Memory - 生成痕迹追踪图谱模态对话框 (Generation Trace Graph Modal, v0.2.2)
  * 职责：
  * 1. 纯原生零依赖 SVG 有向无环图渲染器：展示横向生成时间轴、Swipe/重生成平行分叉、跨轮记忆因果连线
  * 2. 四段式流水线详情审阅器：触发 POV / 注入裁决 / 提炼网络通道 / 状态写回 Diff 与合规拦截

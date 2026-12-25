@@ -1,5 +1,5 @@
 /**
- * 写入侧数据规范化、ACL 准入验证与越权提权防线模块 (ACL Ingress, v0.2.1)
+ * 写入侧数据规范化、ACL 准入验证与越权提权防线模块 (ACL Ingress, v0.2.2)
  *
  * 职责：
  * 1. witness 三态归一 (normalizeWitness)

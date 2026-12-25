@@ -1,5 +1,5 @@
 /**
- * 提炼与 Embedding 真实执行通道可观测性聚合模块 (Channel Observability, v0.2.1)
+ * 提炼与 Embedding 真实执行通道可观测性聚合模块 (Channel Observability, v0.2.2)
  *
  * 职责：
  * 1. 统一映射底层执行通道与 Embedding 引擎标签 (formatProviderLabel / formatEmbeddingProviderLabel)

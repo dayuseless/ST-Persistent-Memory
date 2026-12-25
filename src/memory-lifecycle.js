@@ -1,5 +1,5 @@
 /**
- * 记忆批量生命周期管理、墓碑垃圾回收、沉睡巡检、血缘图谱与备份导入模块 (Memory Lifecycle, v0.2.1)
+ * 记忆批量生命周期管理、墓碑垃圾回收、沉睡巡检、血缘图谱与备份导入模块 (Memory Lifecycle, v0.2.2)
  *
  * 职责：
  * 1. 记忆与现场数据备份导出与导入合并 (exportMemoryData / importMemoryData)

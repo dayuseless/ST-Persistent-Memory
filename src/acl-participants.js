@@ -1,5 +1,5 @@
 /**
- * 权威参与者解析与称谓消歧模块 (ACL Participants, v0.2.1)
+ * 权威参与者解析与称谓消歧模块 (ACL Participants, v0.2.2)
  *
  * 职责：
  * 1. 基于 SillyTavern 会话/群组状态计算当前会话的权威可信参与者名单 (getContextParticipants)

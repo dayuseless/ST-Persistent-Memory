@@ -1,4 +1,4 @@
-/** ST-Persistent-Memory v0.2.1: Meowssiah 章节协作与摘录核验（实验，默认关闭）. Only read the current single-chat chapter metadata. */
+/** ST-Persistent-Memory v0.2.2: Meowssiah 章节协作与摘录核验（实验，默认关闭）. Only read the current single-chat chapter metadata. */
 import { MODULE_NAME } from './config.js';
 import { sessionKey, watchSession } from './session.js';
 import { readSaved } from './event-projection.js';
