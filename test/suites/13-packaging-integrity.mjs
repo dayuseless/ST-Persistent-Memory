@@ -45,6 +45,8 @@ import * as aclIngressMod from '../../src/acl-ingress.js';
 import * as aclEgressMod from '../../src/acl-egress.js';
 import * as memoryMatchMod from '../../src/memory-match.js';
 import * as memoryLifecycleMod from '../../src/memory-lifecycle.js';
+import * as traceMod from '../../src/trace.js';
+import * as modalTraceMod from '../../src/ui/modal-trace.js';
 
 useSuite('packaging');
 
@@ -71,7 +73,7 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
     assert.ok(indexContent.includes('v0.1.60'), 'index.js 头部必须标注 v0.1.60');
     assert.ok(!indexContent.includes('v0.1.49'), 'index.js 严禁残留旧版本 v0.1.49 版本头');
 
-    // 5. 各核心模块头部注释版本检查 (38 个核心模块 + 14 个 UI 子模块 = 52 个模块)
+    // 5. 各核心模块头部注释版本检查 (39 个核心模块 + 15 个 UI 子模块 = 54 个模块)
     const checkModules = [
         'src/session.js',
         'src/normalizers.js',
@@ -110,6 +112,7 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
         'src/vector.js',
         'src/embedding-client.js',
         'src/retrieval.js',
+        'src/trace.js',
         'src/ui.js',
         'src/ui/common.js',
         'src/ui/cards.js',
@@ -118,6 +121,7 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
         'src/ui/modal-settings.js',
         'src/ui/modal-inspector.js',
         'src/ui/modal-lineage.js',
+        'src/ui/modal-trace.js',
         'src/ui/panel-diagnostics.js',
         'src/ui/panel-memories.js',
         'src/ui/panel-scene.js',
@@ -364,4 +368,10 @@ test('T209: 运行时模块零循环依赖守卫与 Phase 2 解耦同源重导�
     for (const sym of ['exportMemoryData', 'importMemoryData', 'purgeArchivedMemories', 'applyInactivitySleep', 'getMemoryLineage', 'reindexAllMemories']) {
         assert.strictEqual(memoryOpsMod[sym], memoryLifecycleMod[sym], `memory-ops.js 必须同源重导出 memory-lifecycle.js 的 ${sym}`);
     }
+
+    // 6. 验证生成痕迹图谱模块重导出同源性契约
+    assert.strictEqual(modalMod.showGenerationTraceModal, modalTraceMod.showGenerationTraceModal, 'modal.js 必须同源重导出 modal-trace.js 的 showGenerationTraceModal');
+    assert.strictEqual(uiMod.showGenerationTraceModal, modalTraceMod.showGenerationTraceModal, 'ui.js 必须同源重导出 modal-trace.js 的 showGenerationTraceModal');
+    assert.strictEqual(traceMod.normalizeGenerationTraces, normalizersMod.normalizeGenerationTraces, 'trace.js 必须同源重导出 normalizers.js 的 normalizeGenerationTraces');
+    assert.strictEqual(traceMod.MAX_GENERATION_TRACES, normalizersMod.MAX_GENERATION_TRACES, 'trace.js 必须同源重导出 normalizers.js 的 MAX_GENERATION_TRACES');
 }, 209);

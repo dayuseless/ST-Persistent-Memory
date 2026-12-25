@@ -27,6 +27,7 @@ import {
     rankTriggeredCandidates,
     packMemoryBuckets
 } from './injector-select.js';
+import { recordInjectionTrace } from './trace.js';
 
 export {
     escapeXmlText,
@@ -86,12 +87,12 @@ export function getLastInjectionSnapshot(forceRefresh = false) {
 /**
  * 结合外置查询向量执行注入编排 (异步封装入口)
  */
-export async function injectForMessage() {
+export async function injectForMessage(options = {}) {
     const c = getContext();
     const settings = getSettings();
     if (!c || !settings.enabled) return;
     if (settings.embeddingProvider !== 'custom_api' || settings.externalQueryEnabled !== true ||
-        settings.semanticRetrievalEnabled === false) return buildAndInjectMemoryPrompt();
+        settings.semanticRetrievalEnabled === false) return buildAndInjectMemoryPrompt(options);
     const state = getState();
     const current = watchSession(c, Math.max(0, c.chat.length - 2));
     let external;
@@ -100,7 +101,7 @@ export async function injectForMessage() {
             external = await fetchQueryEmbedding(buildQueryContext(c, state.scene, settings).queryText, settings);
         } catch { console.warn('[持续记忆] 查询向量不可用，本轮使用本地检索'); }
     }
-    if (current()) return buildAndInjectMemoryPrompt({ external });
+    if (current()) return buildAndInjectMemoryPrompt({ ...options, external });
 }
 
 /**
@@ -259,6 +260,17 @@ export function buildAndInjectMemoryPrompt(options = {}) {
                 score: typeof item.score === 'number' ? item.score : 0
             }))
         };
+        if (options.recordTrace === true && !isDryRun) {
+            try {
+                recordInjectionTrace(lastInjectionSnapshot, {
+                    triggerType: options.triggerType || 'normal',
+                    floor: currentTurn,
+                    messageId: options.messageId ?? null,
+                    swipeId: options.swipeId ?? null,
+                    wokenIds: []
+                });
+            } catch {}
+        }
         return '';
     }
 
@@ -361,6 +373,19 @@ export function buildAndInjectMemoryPrompt(options = {}) {
         if (settings.logVerbose) {
             console.log(`[${INJECT_KEY}] 预算控制：注入 L0 快照 (~${sceneTokenCost} tok, 硬上限 ${maxSceneTokens}) + ${selectedPinnedLines.length} 条常驻 + ${selectedTriggeredItems.length} 条激活记忆 + ${selectedWarmItems.length} 条缓冲，结余预算 ~${remainingTokens} tok`);
         }
+    }
+
+    if (options.recordTrace === true && !isDryRun) {
+        try {
+            const wokenIds = selectedTriggeredItems.filter(i => i.wasArchived).map(i => i.mem?.id).filter(Boolean);
+            recordInjectionTrace(lastInjectionSnapshot, {
+                triggerType: options.triggerType || 'normal',
+                floor: currentTurn,
+                messageId: options.messageId ?? null,
+                swipeId: options.swipeId ?? null,
+                wokenIds
+            });
+        } catch {}
     }
 
     return fullPromptBlock;

@@ -64,7 +64,8 @@ export function onStateChange(fn) {
 /**
  * 将当前缓存写入聊天元数据。调用方负责处理批处理状态。
  */
-function persistCurrentStateInternal() {
+function persistCurrentStateInternal(options = {}) {
+    const silent = Boolean(options && options.silent);
     const c = getContext();
     const chatId = getCurrentChatId(c);
     const metadata = c?.chatMetadata ?? c?.chat_metadata;
@@ -142,7 +143,9 @@ function persistCurrentStateInternal() {
     rememberState(chatId);
     currentLoadedChatId = chatId;
 
-    notifyChange();
+    if (!silent) {
+        notifyChange();
+    }
     return true;
 }
 
@@ -304,11 +307,11 @@ export function loadCurrentState() {
     return stateCache;
 }
 
-export function saveCurrentState() {
+export function saveCurrentState(options = {}) {
     if (isBatchUpdating) {
         return; // 事务进行中，由 batchUpdate 统一在结尾原子落盘
     }
-    persistCurrentStateInternal();
+    persistCurrentStateInternal(options);
 }
 
 export function getState() {

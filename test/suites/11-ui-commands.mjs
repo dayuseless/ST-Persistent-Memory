@@ -724,7 +724,7 @@ testAsync('T114: 原生斜杠指令 (Slash Commands) 与 HUD 实时搜索过滤�
 
         const regSuccess = await registerSlashCommands(mockParser, mockCommandClass);
         assert.strictEqual(regSuccess, true);
-        assert.strictEqual(registeredCommands.length, 6);
+        assert.strictEqual(registeredCommands.length, 7);
 
         const cmdNames = registeredCommands.map(c => c.name);
         assert.ok(cmdNames.includes('remember'));
@@ -733,6 +733,7 @@ testAsync('T114: 原生斜杠指令 (Slash Commands) 与 HUD 实时搜索过滤�
         assert.ok(cmdNames.includes('digest'));
         assert.ok(cmdNames.includes('forget'));
         assert.ok(cmdNames.includes('pm-preset') || cmdNames.includes('preset'));
+        assert.ok(cmdNames.includes('trace'));
 
         // 验证 remember command 的 callback 正常运转
         const rememberCmd = registeredCommands.find(c => c.name === 'remember');

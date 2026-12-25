@@ -176,5 +176,7 @@ export const DEFAULT_STATE = {
     last_digest_summary: '尚未执行提炼',
     // 提炼准入诊断：记录最近一轮被判据的条目与被降级的条目，避免"静默零沉淀"无从排查
     last_digest_rejections: [],
-    last_digest_downgrades: []
+    last_digest_downgrades: [],
+    // 生成痕迹追踪环 (有界保留最近 40 轮轻量化全链路节点，用于 DAG 因果与分叉追溯)
+    generation_traces: []
 };

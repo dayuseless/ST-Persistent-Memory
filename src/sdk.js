@@ -36,8 +36,10 @@ import {
     rollbackScene
 } from './state.js';
 import { getLastInjectionSnapshot } from './injector.js';
+import { getGenerationTraces, buildTraceGraph, exportTracePackage, formatTraceGraphMermaid } from './trace.js';
 import { GAMEPLAY_PRESETS, applyGameplayPreset } from './ui/common.js';
 import { formatSceneTemplate, renderStatusBarHtml, renderStatusBar } from './ui/statusbar.js';
+import { showGenerationTraceModal } from './ui/modal-trace.js';
 import {
     tokenizeCjkBigram,
     calculateBigramLexicalScore,
@@ -163,6 +165,16 @@ export function buildGlobalApi() {
         getLiveSnapshot: (forceRefresh = true) => {
             const snap = getLastInjectionSnapshot(forceRefresh);
             return snap ? safeClone(snap) : null;
+        },
+
+        // 生成痕迹追踪图谱 (Generation Trace Graph, 只读深拷贝与 0 网络导出)
+        getGenerationTraces: () => safeClone(getGenerationTraces()),
+        getTraceGraph: (options) => safeClone(buildTraceGraph(null, options || {})),
+        exportTracePackage: () => safeClone(exportTracePackage()),
+        formatTraceMermaid: (options) => formatTraceGraphMermaid(null, options || {}),
+        openTraceModal: (options) => {
+            showGenerationTraceModal(options || {});
+            return true;
         },
 
         // 玩法流派预设

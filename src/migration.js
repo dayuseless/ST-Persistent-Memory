@@ -9,7 +9,7 @@
 import { MODULE_NAME, EXTENSION_VERSION, MEMORY_STATUS, MEMORY_LIFECYCLE, MEMORY_TYPES, MEMORY_SCOPE } from './config.js';
 import { syncEnsureLocalEmbedding } from './semantic.js';
 import { getContextParticipants, normalizeAndValidateMemory, recordAclAudit } from './acl.js';
-import { sanitizeLorebookRef, normalizeSceneState, normalizeSceneHistory } from './normalizers.js';
+import { sanitizeLorebookRef, normalizeSceneState, normalizeSceneHistory, normalizeGenerationTraces } from './normalizers.js';
 
 function getContext() {
     return window.SillyTavern?.getContext?.() ?? null;
@@ -171,7 +171,8 @@ export function migrateLegacyState(stored, defaultState, context = null) {
             : [],
         last_digest_downgrades: Array.isArray(stored.last_digest_downgrades)
             ? stored.last_digest_downgrades.filter(r => r && typeof r === 'object').slice(0, 20)
-            : []
+            : [],
+        generation_traces: normalizeGenerationTraces(stored.generation_traces)
     };
 }
 

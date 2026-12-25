@@ -109,6 +109,7 @@ import { watchSession, sessionKey } from './session.js';
 import { cooperating } from './chapter-coop.js';
 import { collectEvents, eventInstructions, mergeEvents } from './event-projection.js';
 import { digestWindows } from './digest-window.js';
+import { attachDigestTrace } from './trace.js';
 
 function getContext() {
     return window.SillyTavern?.getContext?.() ?? null;
@@ -156,6 +157,13 @@ export async function triggerAsyncDigest(force = false) {
         saveCurrentState();
     }
     if (!force && (currentTurn - state.last_digest_floor < frequency)) {
+        try {
+            attachDigestTrace({
+                status: 'skipped',
+                mode: 'async',
+                summary: `未达提炼周期 (${currentTurn - (state.last_digest_floor || 0)}/${frequency})`
+            }, { floor: currentTurn, persist: true });
+        } catch {}
         return;
     }
 
@@ -173,11 +181,19 @@ export async function triggerAsyncDigest(force = false) {
             const minChars = Math.max(20, Number(settings.adaptiveCadenceMinChars) || 60);
             if (totalIncrementalChars < minChars) {
                 console.log(`[${MODULE_NAME}] [Adaptive] 近期 ${deltaTurns} 轮增量对话总字数仅 ${totalIncrementalChars} 字 (< 设定阈值 ${minChars} 字)，未检测到实质剧情推进，智能延迟提炼以节约 API 消耗`);
+                try {
+                    attachDigestTrace({
+                        status: 'skipped',
+                        mode: 'async',
+                        summary: `增量字符不足 (${totalIncrementalChars}/${minChars})`
+                    }, { floor: currentTurn, persist: true });
+                } catch {}
                 return;
             }
         }
     }
 
+    const digestStartedAt = Date.now();
     markChatDigestActive(taskKey);
     let stillCurrent = watchSession(c);
     setBubbleState('digesting');
@@ -258,6 +274,16 @@ export async function triggerAsyncDigest(force = false) {
         const response = await executeDigestRequest(c, digestPrompt + eventInstructions(c, settings, win), settings);
         if (!response) {
             console.warn(`[${MODULE_NAME}] [Async] 静默提炼未收到有效回复`);
+            try {
+                if (stillCurrent() && getSettings().enabled && getState() === state) {
+                    attachDigestTrace({
+                        status: 'error',
+                        mode: 'async',
+                        duration_ms: Date.now() - digestStartedAt,
+                        error: '模型未返回有效内容'
+                    }, { floor: currentTurn, triggerType: force ? 'manual_digest' : 'normal', persist: true });
+                }
+            } catch {}
             return { success: false, error: '模型未返回有效内容' };
         }
 
@@ -288,6 +314,14 @@ export async function triggerAsyncDigest(force = false) {
             const parseErr = `模型返回无法解析为有效 JSON (可能因上下文膨胀或思考耗尽 Token 被腰斩截断)。片段: "${rawSnippet}..."`;
             console.warn(`[${MODULE_NAME}] [Async] ${parseErr}`);
             currentState.last_digest_error = parseErr;
+            try {
+                attachDigestTrace({
+                    status: 'error',
+                    mode: 'async',
+                    duration_ms: Date.now() - digestStartedAt,
+                    error: parseErr
+                }, { floor: currentTurn, triggerType: force ? 'manual_digest' : 'normal', persist: false });
+            } catch {}
             saveCurrentState();
             return { success: false, error: parseErr };
         }
@@ -313,7 +347,19 @@ export async function triggerAsyncDigest(force = false) {
                     currentState.last_digest_fallback_reason = execInfo.fallbackReason;
                 }
                 // 执行超期未激活记忆自动沉睡巡检 (同周期原子落盘)
-                applyInactivitySleep(currentTurn, settings);
+                const sleepRes = applyInactivitySleep(currentTurn, settings);
+                try {
+                    attachDigestTrace({
+                        status: 'quiet',
+                        mode: 'async',
+                        provider: execInfo.provider || null,
+                        model: execInfo.model || null,
+                        fallback_reason: execInfo.fallbackReason || null,
+                        duration_ms: Date.now() - digestStartedAt,
+                        summary: quietSummary,
+                        mutations: { slept: sleepRes?.sleptIds || [] }
+                    }, { floor: currentTurn, triggerType: force ? 'manual_digest' : 'normal', persist: false });
+                } catch {}
             });
             setBubbleState('idle');
             console.log(`[${MODULE_NAME}] [Async] 识别为良性静默提炼 (${quietSummary})，状态保持平稳`);
@@ -324,7 +370,8 @@ export async function triggerAsyncDigest(force = false) {
 
         if (payload) {
             batchUpdate(() => {
-                const summary = applyExtractedData(payload, currentTurn);
+                const traceSink = { added: [], merged: [], lifecycle: [], superseded: [], scene_diff: [] };
+                const summary = applyExtractedData(payload, currentTurn, traceSink);
                 currentState.turn_count = currentTurn;
                 currentState.last_digest_floor = currentTurn;
                 currentState.last_digest_message = win.end;
@@ -340,7 +387,24 @@ export async function triggerAsyncDigest(force = false) {
                     currentState.last_digest_fallback_reason = execInfo.fallbackReason;
                 }
                 // 执行超期未激活记忆自动沉睡巡检 (同周期原子落盘)
-                applyInactivitySleep(currentTurn, settings);
+                const sleepRes = applyInactivitySleep(currentTurn, settings);
+                try {
+                    attachDigestTrace({
+                        status: 'success',
+                        mode: 'async',
+                        provider: execInfo.provider || null,
+                        model: execInfo.model || null,
+                        fallback_reason: execInfo.fallbackReason || null,
+                        duration_ms: Date.now() - digestStartedAt,
+                        summary: currentState.last_digest_summary,
+                        mutations: {
+                            ...traceSink,
+                            slept: sleepRes?.sleptIds || [],
+                            rejections: payload.rejections || [],
+                            downgrades: payload.downgrades || []
+                        }
+                    }, { floor: currentTurn, triggerType: force ? 'manual_digest' : 'normal', persist: false });
+                } catch {}
             });
             setBubbleState('success');
             console.log(`[${MODULE_NAME}] [Async] 提炼原子提交落盘 (会话: ${startChatId}, rev.${currentState.state_revision}): ${currentState.last_digest_summary}`);
@@ -361,6 +425,17 @@ export async function triggerAsyncDigest(force = false) {
             console.warn(`[${MODULE_NAME}] [Async] 提炼内容未通过数据完整性校验，已安全丢弃`);
             const schemaErr = '模型返回字段缺失或记忆知情权限未通过 (Schema 校验未通过)';
             currentState.last_digest_error = schemaErr;
+            try {
+                attachDigestTrace({
+                    status: 'error',
+                    mode: 'async',
+                    provider: execInfo.provider || null,
+                    model: execInfo.model || null,
+                    fallback_reason: execInfo.fallbackReason || null,
+                    duration_ms: Date.now() - digestStartedAt,
+                    error: schemaErr
+                }, { floor: currentTurn, triggerType: force ? 'manual_digest' : 'normal', persist: false });
+            } catch {}
             saveCurrentState();
             return { success: false, error: schemaErr };
         }
@@ -372,6 +447,14 @@ export async function triggerAsyncDigest(force = false) {
         if (stillCurrent() && getSettings().enabled && currentState === getState()) {
             const errorState = currentState;
             errorState.last_digest_error = errorMessage;
+            try {
+                attachDigestTrace({
+                    status: 'error',
+                    mode: 'async',
+                    duration_ms: Date.now() - digestStartedAt,
+                    error: errorMessage
+                }, { floor: currentTurn, triggerType: force ? 'manual_digest' : 'normal', persist: false });
+            } catch {}
             saveCurrentState();
         } else {
             console.warn(`[${MODULE_NAME}] [Async] 提炼失败时会话已切换，未写入其他聊天的错误状态`);

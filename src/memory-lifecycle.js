@@ -151,6 +151,7 @@ export function applyInactivitySleep(currentTurn, overrideSettings = null) {
     const sleepTurns = Math.max(5, Number(settings.autoSleepTurns) || 20);
     const s = getState();
     let sleptCount = 0;
+    const sleptIds = [];
 
     for (const mem of s.memories) {
         // 仅处理处于 active 生命周期且 status 为 triggered 的非常驻条目
@@ -163,6 +164,7 @@ export function applyInactivitySleep(currentTurn, overrideSettings = null) {
                 mem.last_woken_floor = null;
                 mem.updated_at = new Date().toISOString();
                 sleptCount++;
+                sleptIds.push(mem.id);
                 console.log(`[${MODULE_NAME}] [Auto-Sleep] 记忆 [${mem.id}] 超过 ${sleepTurns} 轮未命中 (最后活跃: 楼层 ${lastActive}, 当前: 楼层 ${currentTurn})，已自动转入沉睡休眠`);
             }
         }
@@ -171,7 +173,7 @@ export function applyInactivitySleep(currentTurn, overrideSettings = null) {
     if (sleptCount > 0) {
         saveCurrentState();
     }
-    return { sleptCount };
+    return { sleptCount, sleptIds };
 }
 
 /**

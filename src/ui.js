@@ -13,7 +13,7 @@ import { getState, getSettings, onStateChange, getMemoryLineage } from './state.
 import { triggerAsyncDigest } from './extractor.js';
 import { API_PRESETS, GAMEPLAY_PRESETS, applyGameplayPreset, getContext, escapeHtml, restoreRecommendedDefaults } from './ui/common.js';
 import { renderMemoryCard } from './ui/cards.js';
-import { showPromoteLoreModal, showAdvancedSettingsModal, showInjectionInspectorModal, showMemoryLineageModal, showHistoricalSliceModal } from './ui/modal.js';
+import { showPromoteLoreModal, showAdvancedSettingsModal, showInjectionInspectorModal, showMemoryLineageModal, showHistoricalSliceModal, showGenerationTraceModal } from './ui/modal.js';
 import { getLastInjectionSnapshot } from './injector.js';
 import { createFloatingButton, resetBubblePosition, setBubbleState, getBubbleState, resolveHostWindow, wakeBubble, scheduleBubbleRest } from './ui/bubble.js';
 import { createNativeExtensionDrawer, registerExtensionsMenuEntry, renderNativeDrawerContent, importSillyTavernApiConfig } from './ui/drawer.js';
@@ -30,6 +30,7 @@ import {
     executeDigestCommand,
     executeForgetCommand,
     executePresetCommand,
+    executeTraceCommand,
     parseCommandArgs,
     SLASH_COMMAND_DEFINITIONS
 } from './commands.js';
@@ -121,6 +122,7 @@ function createPanelDOM() {
                 </div>
             </div>
             <div class="pm-header-actions">
+                <button id="pm-open-trace-btn" class="pm-btn-icon" title="生成痕迹追踪图谱 (查看每轮生成注入、分叉、提炼通道与记忆因果)"><i class="fa-solid fa-diagram-project"></i></button>
                 <button id="pm-open-inspector-btn" class="pm-btn-icon" title="即时注入透视镜 (查看当前轮次实际注入给 AI 的完整提示词与记忆得分)"><i class="fa-solid fa-eye"></i></button>
                 <button id="pm-manual-digest-btn" class="pm-btn-icon" title="立即触发后台提炼"><i class="fa-solid fa-bolt"></i></button>
                 <button id="pm-close-btn" class="pm-btn-icon" title="关闭"><i class="fa-solid fa-xmark"></i></button>
@@ -160,6 +162,9 @@ function createPanelDOM() {
         }
     });
 
+    panelEl.querySelector('#pm-open-trace-btn')?.addEventListener('click', () => {
+        showGenerationTraceModal();
+    });
     panelEl.querySelector('#pm-open-inspector-btn')?.addEventListener('click', () => {
         showInjectionInspectorModal();
     });
@@ -264,6 +269,7 @@ export {
     showInjectionInspectorModal,
     showMemoryLineageModal,
     showHistoricalSliceModal,
+    showGenerationTraceModal,
     getMemoryLineage,
     getLastInjectionSnapshot,
     restoreRecommendedDefaults,
@@ -276,6 +282,7 @@ export {
     getBubbleState,
     executeForgetCommand,
     executePresetCommand,
+    executeTraceCommand,
     parseCommandArgs,
     SLASH_COMMAND_DEFINITIONS,
     registerGlobalApi,

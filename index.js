@@ -182,22 +182,27 @@ async function init() {
     // 移除提前量冗余的 GENERATION_STARTED (在斜杠指令前触发)
     // 采用 GENERATION_AFTER_COMMANDS (斜杠指令处理完成后、组装提示词前) 与 GENERATE_BEFORE_COMBINE_PROMPTS
     let lastInjectTime = 0;
-    const ensurePromptInjected = (force = false) => {
+    const ensurePromptInjected = (force = false, traceOptions = null) => {
         if (!getSettings().enabled) return;
         const now = Date.now();
         if (!force && (now - lastInjectTime < 50)) {
             return;
         }
         lastInjectTime = now;
-        buildAndInjectMemoryPrompt();
+        buildAndInjectMemoryPrompt(traceOptions || {});
     };
 
     if (c.event_types.GENERATION_AFTER_COMMANDS) {
         c.eventSource.on(c.event_types.GENERATION_AFTER_COMMANDS, (type, _options, dryRun) => {
             previewGeneration = Boolean(dryRun);
             if (previewGeneration) return buildAndInjectMemoryPrompt({ dryRun: true });
-            if (['continue', 'swipe', 'regenerate'].includes(type)) return injectForMessage();
-            ensurePromptInjected(true);
+            const triggerType = ['continue', 'swipe', 'regenerate'].includes(type) ? type : 'normal';
+            const lastIdx = Array.isArray(c?.chat) && c.chat.length > 0 ? c.chat.length - 1 : null;
+            const lastMsg = lastIdx !== null ? c.chat[lastIdx] : null;
+            const swipeId = Number.isInteger(lastMsg?.swipe_id) ? lastMsg.swipe_id : null;
+            const traceOpts = { recordTrace: true, triggerType, messageId: lastIdx, swipeId };
+            if (['continue', 'swipe', 'regenerate'].includes(type)) return injectForMessage(traceOpts);
+            ensurePromptInjected(true, traceOpts);
         });
     }
     if (c.event_types.GENERATE_BEFORE_COMBINE_PROMPTS) {
@@ -208,7 +213,8 @@ async function init() {
     if (c.event_types.MESSAGE_SENT) {
         c.eventSource.on(c.event_types.MESSAGE_SENT, () => {
             lastInjectTime = Date.now();
-            return injectForMessage();
+            const lastIdx = Array.isArray(c?.chat) && c.chat.length > 0 ? c.chat.length - 1 : null;
+            return injectForMessage({ recordTrace: true, triggerType: 'normal', messageId: lastIdx });
         });
     }
     if (c.event_types.MESSAGE_DELETED) {

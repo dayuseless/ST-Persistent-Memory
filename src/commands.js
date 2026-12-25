@@ -13,9 +13,10 @@
 
 import { MODULE_NAME, MEMORY_TYPES, MEMORY_STATUS, MEMORY_SCOPE, MEMORY_LIFECYCLE } from './config.js';
 import { addMemory, updateScene, getState, updateMemory, batchUpdate } from './state.js';
-import { showInjectionInspectorModal } from './ui/modal.js';
+import { showInjectionInspectorModal, showGenerationTraceModal } from './ui/modal.js';
 import { triggerAsyncDigest } from './extractor.js';
 import { GAMEPLAY_PRESETS, applyGameplayPreset } from './ui/common.js';
+import { getGenerationTraces, formatTraceGraphMermaid, clearGenerationTraces } from './trace.js';
 
 /**
  * 解析用户输入的命令行参数与标志位
@@ -168,6 +169,49 @@ export function executeInspectCommand() {
     showInjectionInspectorModal();
     const msg = '[持续记忆] 即时注入透视镜已弹出';
     window.toastr?.info?.(msg, '持续记忆');
+    return msg;
+}
+
+/**
+ * 执行 /trace 指令
+ * 支持：/trace | /trace --mem <ID> | /trace mermaid | /trace clear
+ * @returns {string}
+ */
+export function executeTraceCommand(argsText = '', namedArgs = {}) {
+    const parsed = parseCommandArgs(argsText);
+    const sub = (parsed.positional || '').trim().toLowerCase();
+
+    if (sub === 'mermaid') {
+        const focusMemoryId = (parsed.flags.mem || namedArgs.mem || '').trim() || null;
+        const mmd = formatTraceGraphMermaid(null, { focusMemoryId });
+        if (typeof navigator !== 'undefined' && navigator?.clipboard?.writeText) {
+            Promise.resolve(navigator.clipboard.writeText(mmd)).catch(() => {});
+        }
+        if (typeof window !== 'undefined') {
+            window.toastr?.info?.('已生成 Mermaid 痕迹图谱文本', '持续记忆');
+        }
+        return mmd;
+    }
+
+    if (sub === 'clear') {
+        clearGenerationTraces();
+        const msg = '[持续记忆] 已清空当前会话的生成痕迹记录';
+        if (typeof window !== 'undefined') {
+            window.toastr?.success?.(msg, '持续记忆');
+        }
+        return msg;
+    }
+
+    const rawPos = (parsed.positional || '').trim();
+    const focusMemoryId = (parsed.flags.mem || namedArgs.mem || (rawPos.startsWith('mem') ? rawPos : '')).trim() || null;
+    showGenerationTraceModal({ focusMemoryId });
+    const count = getGenerationTraces().length;
+    const msg = focusMemoryId
+        ? `[持续记忆] 已打开生成痕迹图谱 (共 ${count} 轮，聚焦记忆 ${focusMemoryId})`
+        : `[持续记忆] 已打开生成痕迹追踪图谱 (共记录 ${count} 轮生成)`;
+    if (typeof window !== 'undefined') {
+        window.toastr?.info?.(msg, '持续记忆');
+    }
     return msg;
 }
 
@@ -339,6 +383,15 @@ export const SLASH_COMMAND_DEFINITIONS = [
             const raw = Array.isArray(unnamed) ? unnamed.join(' ') : String(unnamed || '');
             return executePresetCommand(raw, named);
         }
+    },
+    {
+        name: 'trace',
+        aliases: ['pm-trace'],
+        helpString: '打开持续记忆生成痕迹追踪图谱。用法: /trace [--mem <ID>|mermaid|clear]',
+        callback: (named, unnamed) => {
+            const raw = Array.isArray(unnamed) ? unnamed.join(' ') : String(unnamed || '');
+            return executeTraceCommand(raw, named);
+        }
     }
 ];
 
@@ -401,6 +454,6 @@ export async function registerSlashCommands(customParser = null, customCommandCl
         }
     }
 
-    console.log(`[${MODULE_NAME}] [Commands] 成功注册 6 大原生斜杠指令 (/remember, /scene, /inspect, /digest, /forget, /pm-preset)`);
+    console.log(`[${MODULE_NAME}] [Commands] 成功注册 7 大原生斜杠指令 (/remember, /scene, /inspect, /digest, /forget, /pm-preset, /trace)`);
     return true;
 }
