@@ -33,6 +33,12 @@ import * as modalInspectorMod from '../../src/ui/modal-inspector.js';
 import * as modalLineageMod from '../../src/ui/modal-lineage.js';
 import * as uiMod from '../../src/ui.js';
 import * as panelDiagMod from '../../src/ui/panel-diagnostics.js';
+import * as semanticMod from '../../src/semantic.js';
+import * as vectorMod from '../../src/vector.js';
+import * as embeddingClientMod from '../../src/embedding-client.js';
+import * as retrievalMod from '../../src/retrieval.js';
+import * as injectorMod from '../../src/injector.js';
+import * as injectorFormatMod from '../../src/injector-format.js';
 
 useSuite('packaging');
 
@@ -59,7 +65,7 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
     assert.ok(indexContent.includes('v0.1.60'), 'index.js 头部必须标注 v0.1.60');
     assert.ok(!indexContent.includes('v0.1.49'), 'index.js 严禁残留旧版本 v0.1.49 版本头');
 
-    // 5. 各核心模块头部注释版本检查 (28 个核心模块 + 14 个 UI 子模块 = 42 个模块)
+    // 5. 各核心模块头部注释版本检查 (33 个核心模块 + 14 个 UI 子模块 = 47 个模块)
     const checkModules = [
         'src/session.js',
         'src/normalizers.js',
@@ -87,7 +93,12 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
         'src/schema.js',
         'src/prompt.js',
         'src/injector.js',
+        'src/injector-format.js',
+        'src/injector-select.js',
         'src/semantic.js',
+        'src/vector.js',
+        'src/embedding-client.js',
+        'src/retrieval.js',
         'src/ui.js',
         'src/ui/common.js',
         'src/ui/cards.js',
@@ -312,4 +323,18 @@ test('T209: 运行时模块零循环依赖守卫与 Phase 2 解耦同源重导�
     assert.strictEqual(modalMod.showMemoryLineageModal, modalLineageMod.showMemoryLineageModal, 'modal.js 必须同源重导出 modal-lineage.js 的 showMemoryLineageModal');
     assert.strictEqual(modalMod.showHistoricalSliceModal, modalLineageMod.showHistoricalSliceModal, 'modal.js 必须同源重导出 modal-lineage.js 的 showHistoricalSliceModal');
     assert.strictEqual(uiMod.renderAdmissionDiagnostics, panelDiagMod.renderAdmissionDiagnostics, 'ui.js 必须同源重导出 panel-diagnostics.js 的 renderAdmissionDiagnostics');
+
+    // 4. 验证 Phase 3 语义检索与注入引擎拆分模块对外兼容门面 100% 物理同源重导出
+    for (const sym of ['LOCAL_VECTOR_DIM', 'hashString', 'cosineSimilarity', 'generateLocalEmbedding', 'getMemoryEmbeddingText', 'computeMemoryEmbeddingHash', 'isEmbeddingDirty', 'syncEnsureLocalEmbedding', 'embeddingModelKey', 'tokenizeCjkBigram', 'calculateBigramLexicalScore', 'getLocalFallbackVector']) {
+        assert.strictEqual(semanticMod[sym], vectorMod[sym], `semantic.js 必须同源重导出 vector.js 的 ${sym}`);
+    }
+    for (const sym of ['EMBEDDING_TIMEOUT_MS', 'DEFAULT_EMBEDDING_MAX_RETRIES', 'DEFAULT_EMBEDDING_INITIAL_DELAY_MS', 'DEFAULT_EMBEDDING_MAX_DELAY_MS', 'DEFAULT_BATCH_THROTTLE_MS', 'fetchApiEmbedding', 'testEmbeddingApiConnection', 'fetchQueryEmbedding', 'reindexMemories']) {
+        assert.strictEqual(semanticMod[sym], embeddingClientMod[sym], `semantic.js 必须同源重导出 embedding-client.js 的 ${sym}`);
+    }
+    for (const sym of ['buildQueryContext', 'calculateHybridMemoryScore', 'calculateRawLexicalScore', 'calculateRawSemanticScore', 'reciprocalRankFusion', 'rankCandidatesWithRRF']) {
+        assert.strictEqual(semanticMod[sym], retrievalMod[sym], `semantic.js 必须同源重导出 retrieval.js 的 ${sym}`);
+    }
+    for (const sym of ['escapeXmlText', 'escapeXmlAttr', 'MEMORY_DATA_NOTICE', 'SYNC_PROTOCOL_TEXT', 'PROMPT_HEADER', 'PROMPT_DIVIDER', 'MEMORY_SECTION_HEADER', 'COMPACT_SYNC_PROTOCOL_TEXT', 'getTemplateEnvelope', 'estimateTokens', 'getMemoryPrefix', 'formatMemoryLine', 'assembleSceneLines']) {
+        assert.strictEqual(injectorMod[sym], injectorFormatMod[sym], `injector.js 必须同源重导出 injector-format.js 的 ${sym}`);
+    }
 }, 209);
