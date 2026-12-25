@@ -26,6 +26,13 @@ import * as lorebookMod from '../../src/lorebook.js';
 import * as sceneMod from '../../src/scene.js';
 import * as digestSharedMod from '../../src/digest-shared.js';
 import * as extractorMod from '../../src/extractor.js';
+import * as modalMod from '../../src/ui/modal.js';
+import * as modalLoreMod from '../../src/ui/modal-lore.js';
+import * as modalSettingsMod from '../../src/ui/modal-settings.js';
+import * as modalInspectorMod from '../../src/ui/modal-inspector.js';
+import * as modalLineageMod from '../../src/ui/modal-lineage.js';
+import * as uiMod from '../../src/ui.js';
+import * as panelDiagMod from '../../src/ui/panel-diagnostics.js';
 
 useSuite('packaging');
 
@@ -52,7 +59,7 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
     assert.ok(indexContent.includes('v0.1.60'), 'index.js 头部必须标注 v0.1.60');
     assert.ok(!indexContent.includes('v0.1.49'), 'index.js 严禁残留旧版本 v0.1.49 版本头');
 
-    // 5. 各核心模块头部注释版本检查 (28 个核心模块 + 6 个 UI 子模块 = 34 个模块)
+    // 5. 各核心模块头部注释版本检查 (28 个核心模块 + 14 个 UI 子模块 = 42 个模块)
     const checkModules = [
         'src/session.js',
         'src/normalizers.js',
@@ -85,6 +92,14 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
         'src/ui/common.js',
         'src/ui/cards.js',
         'src/ui/modal.js',
+        'src/ui/modal-lore.js',
+        'src/ui/modal-settings.js',
+        'src/ui/modal-inspector.js',
+        'src/ui/modal-lineage.js',
+        'src/ui/panel-diagnostics.js',
+        'src/ui/panel-memories.js',
+        'src/ui/panel-scene.js',
+        'src/ui/panel-settings.js',
         'src/ui/bubble.js',
         'src/ui/drawer.js',
         'src/ui/statusbar.js'
@@ -288,4 +303,13 @@ test('T209: 运行时模块零循环依赖守卫与 Phase 2 解耦同源重导�
     for (const sym of ['getChatTurnCount', 'getChatIdentifier', 'isDigestRunningFor']) {
         assert.strictEqual(extractorMod[sym], digestSharedMod[sym], `extractor.js 必须同源重导出 digest-shared.js 的 ${sym}`);
     }
+
+    // 3. 验证 Phase 1 UI/Modal 拆分模块对外兼容门面 100% 物理同源重导出
+    assert.strictEqual(modalMod.showSyncLoreModal, modalLoreMod.showSyncLoreModal, 'modal.js 必须同源重导出 modal-lore.js 的 showSyncLoreModal');
+    assert.strictEqual(modalMod.showPromoteLoreModal, modalLoreMod.showPromoteLoreModal, 'modal.js 必须同源重导出 modal-lore.js 的 showPromoteLoreModal');
+    assert.strictEqual(modalMod.showAdvancedSettingsModal, modalSettingsMod.showAdvancedSettingsModal, 'modal.js 必须同源重导出 modal-settings.js 的 showAdvancedSettingsModal');
+    assert.strictEqual(modalMod.showInjectionInspectorModal, modalInspectorMod.showInjectionInspectorModal, 'modal.js 必须同源重导出 modal-inspector.js 的 showInjectionInspectorModal');
+    assert.strictEqual(modalMod.showMemoryLineageModal, modalLineageMod.showMemoryLineageModal, 'modal.js 必须同源重导出 modal-lineage.js 的 showMemoryLineageModal');
+    assert.strictEqual(modalMod.showHistoricalSliceModal, modalLineageMod.showHistoricalSliceModal, 'modal.js 必须同源重导出 modal-lineage.js 的 showHistoricalSliceModal');
+    assert.strictEqual(uiMod.renderAdmissionDiagnostics, panelDiagMod.renderAdmissionDiagnostics, 'ui.js 必须同源重导出 panel-diagnostics.js 的 renderAdmissionDiagnostics');
 }, 209);
