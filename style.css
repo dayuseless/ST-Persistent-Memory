@@ -26,7 +26,7 @@
     border: 2px solid #2563eb !important;
     cursor: grab !important;
     pointer-events: auto !important;
-    z-index: 2147483647 !important;
+    z-index: 2147483641 !important;
     user-select: none;
     touch-action: none;
     -webkit-tap-highlight-color: transparent;
@@ -270,7 +270,7 @@
     border-left: 1px solid #e2e8f0 !important;
     border-radius: 12px 0 0 12px;
     box-shadow: -8px 0 30px rgba(0, 0, 0, 0.15) !important;
-    z-index: 2147483646 !important;
+    z-index: 2147483640 !important;
     display: flex;
     flex-direction: column;
     transition: right 0.28s cubic-bezier(0.16, 1, 0.3, 1);
@@ -1060,7 +1060,7 @@
     height: 100vh;
     background: rgba(15, 23, 42, 0.45);
     backdrop-filter: blur(2px);
-    z-index: 9999999;
+    z-index: 2147483647 !important;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1094,7 +1094,7 @@
         width: 46px !important;
         height: 46px !important;
         font-size: 20px !important;
-        z-index: 2147483647 !important;
+        z-index: 2147483641 !important;
     }
 
     .pm-panel-container {

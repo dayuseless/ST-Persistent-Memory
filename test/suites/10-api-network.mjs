@@ -1,7 +1,7 @@
 /**
  * 测试套件: api —— 网络请求 / 降级 / 超时 / 鉴权
  * 被测模块: src/api.js
- * 覆盖用例: 8 项 —— T9, T81, T82, T83, T149, T150, T151, T152
+ * 覆盖用例: 9 项 —— T9, T81, T82, T83, T149, T150, T151, T152, T223
  *
  * 说明: 用例尾部的数字是原矩阵中的执行序号，runner 按该序号全局升序执行，
  * 以保证拆分前后执行序列完全一致（用例之间共享宿主 mock 与状态缓存，
@@ -11,7 +11,7 @@
 import { test, testAsync, useSuite } from '../harness.mjs';
 
 import { default as assert } from 'assert';
-import { executeDigestRequest, getLastDigestExecutionInfo, normalizeBaseProxyUrl, normalizeChatCompletionsUrl, testCustomApiConnection } from '../../src/api.js';
+import { executeDigestRequest, getLastDigestExecutionInfo, isLikelyReasoningModel, normalizeBaseProxyUrl, normalizeChatCompletionsUrl, resolveNativeResponseLength, testCustomApiConnection } from '../../src/api.js';
 import { withTimeout } from '../../src/extractor.js';
 
 useSuite('api');
@@ -311,3 +311,97 @@ testAsync('T152: 独立 API 连通性测试 401 认证诊断与酒馆兜底能�
         globalThis.fetch = origFetch;
     }
 }, 152);
+
+testAsync('T223: 思考/推理模型主 API 防缩容 (resolveNativeResponseLength) 与空回自愈重试恢复', async () => {
+    // 1. makersuite + gemini-3.8-flash + openai_max_tokens=65535 -> 绝不缩小为 2048/16，返回 undefined
+    const geminiCtx = {
+        chatCompletionSettings: {
+            chat_completion_source: 'makersuite',
+            google_model: 'gemini-3.8-flash',
+            openai_max_tokens: 65535,
+            reasoning_effort: ''
+        }
+    };
+    assert.strictEqual(isLikelyReasoningModel(geminiCtx), true);
+    assert.strictEqual(resolveNativeResponseLength(geminiCtx, 2048, { isProbe: false }), undefined, '宿主上限 65535 充裕时应省略 responseLength');
+    assert.strictEqual(resolveNativeResponseLength(geminiCtx, 1024, { isProbe: true }), undefined, '探针在宿主上限 65535 时亦应省略 responseLength');
+
+    // 2. 宿主上限过小 (300) 时，思考模型保底抬高，非思考模型保持常规 2048 / 1024
+    const smallGeminiCtx = {
+        chatCompletionSettings: {
+            chat_completion_source: 'makersuite',
+            google_model: 'gemini-3.8-flash',
+            openai_max_tokens: 300,
+            reasoning_effort: ''
+        }
+    };
+    assert.strictEqual(resolveNativeResponseLength(smallGeminiCtx, 2048, { isProbe: false }), 8192);
+    assert.strictEqual(resolveNativeResponseLength(smallGeminiCtx, 1024, { isProbe: true }), 4096);
+
+    const smallNonThinkingCtx = {
+        chatCompletionSettings: {
+            chat_completion_source: 'openai',
+            openai_model: 'gpt-4o-mini',
+            openai_max_tokens: 300,
+            reasoning_effort: ''
+        }
+    };
+    assert.strictEqual(isLikelyReasoningModel(smallNonThinkingCtx), false);
+    assert.strictEqual(resolveNativeResponseLength(smallNonThinkingCtx, 2048, { isProbe: false }), 2048);
+    assert.strictEqual(resolveNativeResponseLength(smallNonThinkingCtx, 1024, { isProbe: true }), 1024);
+
+    // 3. 验证 65535 宿主下 executeDigestRequest 传递 trimNames: false 且不传 responseLength
+    let capturedArgs = null;
+    const okRes = await executeDigestRequest({
+        ...geminiCtx,
+        generateRaw: async (args) => {
+            capturedArgs = args;
+            return '{"scene": null, "new_memories": []}';
+        }
+    }, 'DIGEST_PROMPT', { useCustomApi: false });
+    assert.strictEqual(okRes, '{"scene": null, "new_memories": []}');
+    assert.strictEqual(capturedArgs.trimNames, false);
+    assert.strictEqual('responseLength' in capturedArgs, false, '不应向充裕宿主下发 responseLength 触发 TempResponseLength 缩容');
+
+    // 4. 验证空回自愈 1: 带 responseLength 时抛出 Candidate text empty -> 去掉 responseLength 重试 generateRaw 成功
+    const attemptArgs = [];
+    const recoveredRaw = await executeDigestRequest({
+        chatCompletionSettings: {
+            chat_completion_source: 'openai',
+            openai_model: 'gpt-4o-mini',
+            openai_max_tokens: 300
+        },
+        generateRaw: async (args) => {
+            attemptArgs.push(args);
+            if (args.responseLength !== undefined) {
+                throw new Error('Google AI Studio Candidate text empty');
+            }
+            return '{"scene": null, "new_memories": []}';
+        }
+    }, 'DIGEST_PROMPT', { useCustomApi: false });
+    assert.strictEqual(recoveredRaw, '{"scene": null, "new_memories": []}');
+    assert.strictEqual(attemptArgs.length, 2);
+    assert.strictEqual(attemptArgs[0].responseLength, 2048);
+    assert.strictEqual('responseLength' in attemptArgs[1], false);
+
+    // 5. 验证空回自愈 2: generateRaw 持续空回 -> 自动平滑回退至 generateQuietPrompt 且记录真实通道
+    let quietPromptArgs = null;
+    const recoveredQuiet = await executeDigestRequest({
+        chatCompletionSettings: {
+            chat_completion_source: 'makersuite',
+            google_model: 'gemini-3.8-flash',
+            openai_max_tokens: 65535
+        },
+        generateRaw: async () => {
+            throw new Error('Google AI Studio Candidate text empty');
+        },
+        generateQuietPrompt: async (args) => {
+            quietPromptArgs = args;
+            return '{"scene": null, "new_memories": []}';
+        }
+    }, 'DIGEST_PROMPT', { useCustomApi: false });
+    assert.strictEqual(recoveredQuiet, '{"scene": null, "new_memories": []}');
+    assert.strictEqual(quietPromptArgs.removeReasoning, true);
+    assert.strictEqual('responseLength' in quietPromptArgs, false);
+    assert.strictEqual(getLastDigestExecutionInfo().provider, 'tavern_generateQuietPrompt');
+}, 223);

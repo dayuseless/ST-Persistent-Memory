@@ -117,6 +117,9 @@ export function buildAndInjectMemoryPrompt(options = {}) {
     const position = Number(settings.injectionPosition !== undefined ? settings.injectionPosition : 1);
     const depth = Number(settings.injectionDepth !== undefined ? settings.injectionDepth : 2);
 
+    const maxSceneTokens = Math.max(50, Number(settings?.maxSceneTokens) || 150);
+    const maxTotalTokens = Math.max(100, Number(settings?.maxTotalMemoryTokens) || 450);
+
     if (!c || !settings.enabled) {
         if (!isDryRun) {
             c?.setExtensionPrompt?.(INJECT_KEY, '', position, depth);
@@ -126,6 +129,11 @@ export function buildAndInjectMemoryPrompt(options = {}) {
             chatId: c?.chatId || 'default',
             dryRun: isDryRun,
             enabled: false,
+            mode: settings?.extractionMode || 'async',
+            fusionMethod: settings?.retrievalFusionMethod || 'linear',
+            maxSceneTokens,
+            maxTotalTokens,
+            sceneTokenCost: 0,
             reason: !c ? '未检测到 SillyTavern 会话上下文' : '持续记忆全局总开关未开启',
             totalInjectedTokens: 0,
             fullPromptBlock: '',
@@ -147,9 +155,6 @@ export function buildAndInjectMemoryPrompt(options = {}) {
     // 2. 组装 L0 现场快照并落实硬预算
     const template = settings.injectionTemplate || INJECTION_TEMPLATES.STANDARD;
     const envelope = getTemplateEnvelope(template);
-
-    const maxSceneTokens = Math.max(50, Number(settings.maxSceneTokens) || 150);
-    const maxTotalTokens = Math.max(100, Number(settings.maxTotalMemoryTokens) || 450);
 
     const { syncProtocol, maxAvailableForContent } = resolveSyncProtocol(settings, envelope, maxTotalTokens);
     const effectiveMaxSceneTokens = Math.min(maxSceneTokens, maxAvailableForContent);

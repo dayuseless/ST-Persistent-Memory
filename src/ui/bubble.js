@@ -66,7 +66,7 @@ export function ensureLayerHost() {
             'transform:none', 'translate:none', 'scale:none', 'rotate:none', 'perspective:none',
             'filter:none', 'backdrop-filter:none', '-webkit-backdrop-filter:none', 'contain:none',
             'container-type:normal', 'content-visibility:visible', 'will-change:auto',
-            'display:block', 'overflow:visible', 'opacity:1', 'visibility:visible', 'z-index:2147483647', 'pointer-events:none'
+            'display:block', 'overflow:visible', 'opacity:1', 'visibility:visible', 'z-index:2147483641', 'pointer-events:none'
         ].map(rule => `${rule}!important`).join(';');
     }
     if (!host.isConnected && D.body) {

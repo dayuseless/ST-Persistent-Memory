@@ -236,8 +236,12 @@ async function callTavernBackendProxy(c, { baseProxyUrl, apiKey, modelName, prom
             throw new Error(String(data.error?.message || data.error || '酒馆后端代理返回错误'));
         }
 
-        const content = data?.choices?.[0]?.message?.content;
-        if (!content) {
+        const choiceMsg = data?.choices?.[0]?.message;
+        const content = choiceMsg?.content;
+        if (!content || (typeof content === 'string' && !content.trim())) {
+            if (choiceMsg?.reasoning_content || choiceMsg?.reasoning) {
+                throw new Error('后端代理仅返回思考过程未输出正文（思考耗尽 max_tokens）');
+            }
             throw new Error('后端代理返回内容为空');
         }
         return { content, model: data?.model || modelName };
@@ -291,14 +295,238 @@ async function callDirectCustomApi({ targetUrl, apiKey, modelName, prompt, timeo
         }
 
         const data = await res.json();
-        const content = data?.choices?.[0]?.message?.content;
-        if (!content) throw new Error('独立 API 返回内容为空');
+        const choiceMsg = data?.choices?.[0]?.message;
+        const content = choiceMsg?.content;
+        if (!content || (typeof content === 'string' && !content.trim())) {
+            if (choiceMsg?.reasoning_content || choiceMsg?.reasoning) {
+                throw new Error('独立 API 仅返回思考过程未输出正文（思考耗尽 max_tokens）');
+            }
+            throw new Error('独立 API 返回内容为空');
+        }
         return { content, model: data?.model || modelName };
     } finally {
         clearTimeout(timeoutId);
         if (onExternalAbort && abortSignal) {
             try { abortSignal.removeEventListener('abort', onExternalAbort); } catch {}
         }
+    }
+}
+
+function getHostChatCompletionSettings(c) {
+    return c?.chatCompletionSettings || (typeof window !== 'undefined' ? window.oai_settings : null) || null;
+}
+
+function getHostActiveModelName(oai) {
+    if (!oai || typeof oai !== 'object') return '';
+    const src = String(oai.chat_completion_source || '').toLowerCase();
+    const bySource = {
+        makersuite: oai.google_model,
+        vertexai: oai.vertexai_model,
+        deepseek: oai.deepseek_model,
+        claude: oai.claude_model,
+        openai: oai.openai_model,
+        openrouter: oai.openrouter_model,
+        custom: oai.custom_model,
+        xai: oai.xai_model,
+        mistralai: oai.mistralai_model,
+        groq: oai.groq_model,
+        moonshot: oai.moonshot_model,
+        zai: oai.zai_model,
+        siliconflow: oai.siliconflow_model,
+        ai21: oai.ai21_model
+    };
+    const direct = bySource[src];
+    if (typeof direct === 'string' && direct.trim()) return direct.trim();
+    for (const key of ['google_model', 'vertexai_model', 'deepseek_model', 'claude_model', 'openai_model', 'openrouter_model', 'custom_model']) {
+        if (typeof oai[key] === 'string' && oai[key].trim()) return oai[key].trim();
+    }
+    return '';
+}
+
+/**
+ * 判断宿主当前主模型是否为可能消耗输出预算的思考/推理模型
+ * (如 Gemini 2.5/3.x Flash/Pro、DeepSeek-R1/Reasoner、o1/o3/o4、GPT-5/6、QwQ、Claude Fable/5)
+ */
+export function isLikelyReasoningModel(c) {
+    const oai = getHostChatCompletionSettings(c);
+    const activeModel = getHostActiveModelName(oai);
+    if (/gemini-(?:2\.5|3[.\d]*)-(?:flash|pro)|deepseek-(?:r1|reasoner)|(?:^|\/)(?:o1|o3|o4|gpt-5|gpt-6)|thinking|reasoner|qwq|claude-(?:sonnet|opus)-[45]|claude-fable/i.test(activeModel)) {
+        return true;
+    }
+    if (oai?.show_thoughts) return true;
+    if (oai?.reasoning_effort && oai.reasoning_effort !== 'min') return true;
+    if (['makersuite', 'vertexai'].includes(String(oai?.chat_completion_source || '').toLowerCase()) && !oai?.reasoning_effort) {
+        return true;
+    }
+    return false;
+}
+
+/**
+ * 测算传给酒馆原生 generateRaw / generateQuietPrompt 的安全 responseLength：
+ * - 绝不把宿主原本充裕的 openai_max_tokens（如 65535）缩小为 2048，避免思考模型（如 Gemini 2.5/3.x）
+ *   将 2048 全数耗尽在内部 thinking tokens 导致 Candidate text empty / 空回；
+ * - 若宿主本身上限过小（如预设仅 300 tokens），则向上提升至安全下限；
+ * - 无 ChatCompletion 上限信息的测试/TextCompletion 环境保留传统安全下限 (提炼 2048 / 探针 1024)。
+ */
+export function resolveNativeResponseLength(c, minTokens = 2048, { isProbe = false } = {}) {
+    const oai = getHostChatCompletionSettings(c);
+    const thinking = isLikelyReasoningModel(c);
+    const floor = isProbe
+        ? (thinking ? 4096 : 1024)
+        : (thinking ? Math.max(minTokens, 8192) : minTokens);
+    const hostMax = Number(oai?.openai_max_tokens);
+    if (Number.isFinite(hostMax) && hostMax > 0) {
+        return hostMax >= floor ? undefined : floor;
+    }
+    return floor;
+}
+
+function isEmptyNativeReplyError(err) {
+    if (!err) return false;
+    if (err.isEmptyReply) return true;
+    const msg = String(err?.message || err || '');
+    return /Candidate text empty|No message generated|返回内容为空|返回空内容/i.test(msg);
+}
+
+function ensureNonEmptyReply(res, viaLabel) {
+    if (typeof res === 'string' && res.trim().length > 0) {
+        return res;
+    }
+    const err = new Error(`${viaLabel} 返回空内容（可能因思考/推理模型耗尽输出预算或触发内容过滤）`);
+    err.isEmptyReply = true;
+    throw err;
+}
+
+/**
+ * 统一调度酒馆原生 generateRaw / generateQuietPrompt，附带：
+ * 1. 防缩容与防角色名误裁剪 (trimNames: false)
+ * 2. 空回 / Candidate text empty 自动自愈（去掉 responseLength 重试 + quietPrompt 兜底）
+ */
+async function invokeTavernNative(c, { prompt, timeoutMs, abortSignal = null, label = '酒馆原生请求', isProbe = false }) {
+    if (!c || (typeof c.generateRaw !== 'function' && typeof c.generateQuietPrompt !== 'function')) {
+        throw new Error('当前环境未发现可用的文本生成接口 (generateRaw / generateQuietPrompt)');
+    }
+
+    const baseMin = isProbe ? 1024 : 2048;
+    let lastErr = null;
+
+    if (typeof c.generateRaw === 'function') {
+        const responseLength = resolveNativeResponseLength(c, baseMin, { isProbe });
+        const buildRawArgs = (len) => {
+            const args = { prompt, trimNames: false };
+            if (len !== undefined) args.responseLength = len;
+            if (abortSignal !== undefined && abortSignal !== null) {
+                args.signal = abortSignal;
+            } else if (!isProbe) {
+                args.signal = abortSignal;
+            }
+            return args;
+        };
+
+        try {
+            const res = await withTimeout(
+                () => c.generateRaw(buildRawArgs(responseLength)),
+                timeoutMs,
+                label,
+                abortSignal,
+                c
+            );
+            return { content: ensureNonEmptyReply(res, '原生 generateRaw'), via: 'tavern_generateRaw' };
+        } catch (err) {
+            err.via = err.via || 'tavern_generateRaw';
+            lastErr = err;
+            if (abortSignal?.aborted || !isEmptyNativeReplyError(err)) {
+                throw err;
+            }
+
+            // 恢复 A: 若先前覆写了 responseLength，尝试完全沿用宿主原生上下文/Token 预算重试一次 generateRaw
+            if (responseLength !== undefined) {
+                console.warn(`[${MODULE_NAME}] [Native API] generateRaw 触发空回 (${err.message})，正在放弃自定义长度覆写以宿主原生上限重试...`);
+                try {
+                    const retryRes = await withTimeout(
+                        () => c.generateRaw(buildRawArgs(undefined)),
+                        timeoutMs,
+                        `${label} (原生预算重试)`,
+                        abortSignal,
+                        c
+                    );
+                    return { content: ensureNonEmptyReply(retryRes, '原生 generateRaw'), via: 'tavern_generateRaw' };
+                } catch (retryErr) {
+                    retryErr.via = retryErr.via || 'tavern_generateRaw';
+                    lastErr = retryErr;
+                    if (abortSignal?.aborted || !isEmptyNativeReplyError(retryErr)) {
+                        throw retryErr;
+                    }
+                }
+            }
+
+            // 恢复 B: generateRaw 仍空回时，降级至 generateQuietPrompt (不缩小 responseLength)
+            if (typeof c.generateQuietPrompt === 'function') {
+                console.warn(`[${MODULE_NAME}] [Native API] generateRaw 仍返回空内容，正在平滑回退至 generateQuietPrompt...`);
+                const quietArgs = { quietPrompt: prompt, removeReasoning: true };
+                if (abortSignal !== undefined && abortSignal !== null) {
+                    quietArgs.signal = abortSignal;
+                } else if (!isProbe) {
+                    quietArgs.signal = abortSignal;
+                }
+                try {
+                    const quietRes = await withTimeout(
+                        () => c.generateQuietPrompt(quietArgs),
+                        timeoutMs,
+                        `${label} (Quiet 兜底)`,
+                        abortSignal,
+                        c
+                    );
+                    return { content: ensureNonEmptyReply(quietRes, '原生 generateQuietPrompt'), via: 'tavern_generateQuietPrompt' };
+                } catch (quietErr) {
+                    quietErr.via = quietErr.via || 'tavern_generateQuietPrompt';
+                    if (isEmptyNativeReplyError(quietErr)) {
+                        quietErr.isEmptyReply = true;
+                    }
+                    throw quietErr;
+                }
+            }
+
+            throw lastErr;
+        }
+    }
+
+    // 仅存在 generateQuietPrompt 的路径
+    const responseLength = resolveNativeResponseLength(c, baseMin, { isProbe });
+    const buildQuietArgs = (len) => {
+        const args = { quietPrompt: prompt, removeReasoning: true };
+        if (len !== undefined) args.responseLength = len;
+        if (abortSignal !== undefined && abortSignal !== null) {
+            args.signal = abortSignal;
+        } else if (!isProbe) {
+            args.signal = abortSignal;
+        }
+        return args;
+    };
+
+    try {
+        const res = await withTimeout(
+            () => c.generateQuietPrompt(buildQuietArgs(responseLength)),
+            timeoutMs,
+            label,
+            abortSignal,
+            c
+        );
+        return { content: ensureNonEmptyReply(res, '原生 generateQuietPrompt'), via: 'tavern_generateQuietPrompt' };
+    } catch (err) {
+        err.via = err.via || 'tavern_generateQuietPrompt';
+        if (abortSignal?.aborted || !isEmptyNativeReplyError(err) || responseLength === undefined) {
+            throw err;
+        }
+        console.warn(`[${MODULE_NAME}] [Native API] generateQuietPrompt 触发空回 (${err.message})，正在放弃长度覆写重试...`);
+        const retryRes = await withTimeout(
+            () => c.generateQuietPrompt(buildQuietArgs(undefined)),
+            timeoutMs,
+            `${label} (Quiet 原生预算重试)`,
+            abortSignal,
+            c
+        );
+        return { content: ensureNonEmptyReply(retryRes, '原生 generateQuietPrompt'), via: 'tavern_generateQuietPrompt' };
     }
 }
 
@@ -392,78 +620,41 @@ export async function executeDigestRequest(c, digestPrompt, settings, abortSigna
             const fallbackReason = `独立 API 故障降级: ${customApiError?.message || '网络无法连通'}`;
             console.warn(`[${MODULE_NAME}] [API 故障平滑降级] 独立 API (${targetUrl}) 请求失败 (${customApiError?.message})。正在平滑降级至酒馆主模型执行提炼，保护记忆不丢失...`);
 
-            if (typeof c.generateRaw === 'function') {
-                const res = await withTimeout(
-                    () => c.generateRaw({ prompt: digestPrompt, responseLength: 2048, signal: abortSignal }),
-                    DIGEST_REQUEST_TIMEOUT_MS,
-                    '原生 generateRaw 提炼请求 (降级兜底)',
-                    abortSignal,
-                    c
-                );
-                lastDigestExecutionInfo = {
-                    provider: 'tavern_generateRaw',
-                    model: 'main_model',
-                    fallbackReason,
-                    timestamp: Date.now()
-                };
-                return res;
-            }
-
-            if (typeof c.generateQuietPrompt === 'function') {
-                const res = await withTimeout(
-                    () => c.generateQuietPrompt({ quietPrompt: digestPrompt, responseLength: 2048, removeReasoning: true, signal: abortSignal }),
-                    DIGEST_REQUEST_TIMEOUT_MS,
-                    '原生 generateQuietPrompt 提炼请求 (降级兜底)',
-                    abortSignal,
-                    c
-                );
-                lastDigestExecutionInfo = {
-                    provider: 'tavern_generateQuietPrompt',
-                    model: 'main_model',
-                    fallbackReason,
-                    timestamp: Date.now()
-                };
-                return res;
-            }
+            const nativeRes = await invokeTavernNative(c, {
+                prompt: digestPrompt,
+                timeoutMs: DIGEST_REQUEST_TIMEOUT_MS,
+                abortSignal,
+                label: '原生提炼请求 (降级兜底)',
+                isProbe: false
+            });
+            lastDigestExecutionInfo = {
+                provider: nativeRes.via,
+                model: 'main_model',
+                fallbackReason,
+                timestamp: Date.now()
+            };
+            return nativeRes.content;
         }
 
         throw customApiError || new Error(`独立 API 请求失败且无可用酒馆原生接口降级`);
     }
 
-    // 方案 B: 默认推荐优先使用 generateRaw (单轮独立 Prompt，脱钩前端对话长度限制与历史思维链丢失)
-    if (c && typeof c.generateRaw === 'function') {
-        const res = await withTimeout(
-            () => c.generateRaw({ prompt: digestPrompt, responseLength: 2048, signal: abortSignal }),
-            DIGEST_REQUEST_TIMEOUT_MS,
-            '原生 generateRaw 提炼请求',
+    // 方案 B/C: 默认推荐优先使用 generateRaw，自动防思考预算截断并在空回时回退 generateQuietPrompt
+    if (c && (typeof c.generateRaw === 'function' || typeof c.generateQuietPrompt === 'function')) {
+        const nativeRes = await invokeTavernNative(c, {
+            prompt: digestPrompt,
+            timeoutMs: DIGEST_REQUEST_TIMEOUT_MS,
             abortSignal,
-            c
-        );
+            label: '原生提炼请求',
+            isProbe: false
+        });
         lastDigestExecutionInfo = {
-            provider: 'tavern_generateRaw',
+            provider: nativeRes.via,
             model: 'main_model',
             fallbackReason: null,
             timestamp: Date.now()
         };
-        return res;
-    }
-
-    // 方案 C: 兜底调用 generateQuietPrompt (显式剥离 reasoning 并指定输出长度)
-    if (c && typeof c.generateQuietPrompt === 'function') {
-        const res = await withTimeout(
-            () => c.generateQuietPrompt({ quietPrompt: digestPrompt, responseLength: 2048, removeReasoning: true, signal: abortSignal }),
-            DIGEST_REQUEST_TIMEOUT_MS,
-            '原生 generateQuietPrompt 提炼请求',
-            abortSignal,
-            c
-        );
-        lastDigestExecutionInfo = {
-            provider: 'tavern_generateQuietPrompt',
-            model: 'main_model',
-            fallbackReason: null,
-            timestamp: Date.now()
-        };
-        return res;
+        return nativeRes.content;
     }
 
     throw new Error('当前环境未发现可用的文本生成接口 (generateRaw / generateQuietPrompt)');
@@ -607,9 +798,10 @@ export async function testCustomApiConnection(overrideSettings = null, c = null)
 
 /**
  * 单独测试酒馆宿主原生主模型接口连通性 (generateRaw / generateQuietPrompt)
+ * 严禁将空返回伪造为 "OK"，精确识别思考预算枯竭导致的空回故障
  *
  * @param {object|null} [c=null] - SillyTavern 上下文对象
- * @returns {Promise<{ success: boolean, via: string|null, latency: number, reply?: string, error?: string }>}
+ * @returns {Promise<{ success: boolean, via: string|null, latency: number, isEmptyReply?: boolean, reply?: string, error?: string }>}
  */
 export async function testTavernNativeConnection(c = null) {
     const context = c || (typeof window !== 'undefined' && window.SillyTavern?.getContext ? window.SillyTavern.getContext() : null);
@@ -624,62 +816,40 @@ export async function testTavernNativeConnection(c = null) {
         };
     }
 
-    if (typeof context.generateRaw === 'function') {
-        try {
-            const res = await withTimeout(
-                () => context.generateRaw({ prompt: 'Respond with the single word "OK".', responseLength: 16 }),
-                TEST_CONNECTION_TIMEOUT_MS,
-                '酒馆原生 generateRaw 连通测试',
-                null,
-                context
-            );
-            return {
-                success: true,
-                via: 'tavern_generateRaw',
-                latency: Date.now() - start,
-                reply: String(res || 'OK').slice(0, 40)
-            };
-        } catch (err) {
-            return {
-                success: false,
-                via: 'tavern_generateRaw',
-                latency: Date.now() - start,
-                error: err.message || String(err)
-            };
-        }
+    if (typeof context.generateRaw !== 'function' && typeof context.generateQuietPrompt !== 'function') {
+        return {
+            success: false,
+            via: null,
+            latency: Date.now() - start,
+            error: '当前宿主未提供 generateRaw 或 generateQuietPrompt 接口'
+        };
     }
 
-    if (typeof context.generateQuietPrompt === 'function') {
-        try {
-            const res = await withTimeout(
-                () => context.generateQuietPrompt({ quietPrompt: 'Respond with the single word "OK".', responseLength: 16, removeReasoning: true }),
-                TEST_CONNECTION_TIMEOUT_MS,
-                '酒馆原生 generateQuietPrompt 连通测试',
-                null,
-                context
-            );
-            return {
-                success: true,
-                via: 'tavern_generateQuietPrompt',
-                latency: Date.now() - start,
-                reply: String(res || 'OK').slice(0, 40)
-            };
-        } catch (err) {
-            return {
-                success: false,
-                via: 'tavern_generateQuietPrompt',
-                latency: Date.now() - start,
-                error: err.message || String(err)
-            };
-        }
+    const fallbackVia = typeof context.generateRaw === 'function' ? 'tavern_generateRaw' : 'tavern_generateQuietPrompt';
+    try {
+        const res = await invokeTavernNative(context, {
+            prompt: 'Respond with the single word "OK".',
+            timeoutMs: TEST_CONNECTION_TIMEOUT_MS,
+            abortSignal: null,
+            label: '酒馆原生连通测试',
+            isProbe: true
+        });
+        return {
+            success: true,
+            via: res.via,
+            latency: Date.now() - start,
+            reply: res.content.trim().slice(0, 40)
+        };
+    } catch (err) {
+        const isEmpty = isEmptyNativeReplyError(err);
+        return {
+            success: false,
+            via: err?.via || fallbackVia,
+            latency: Date.now() - start,
+            ...(isEmpty ? { isEmptyReply: true } : {}),
+            error: err?.message || String(err)
+        };
     }
-
-    return {
-        success: false,
-        via: null,
-        latency: Date.now() - start,
-        error: '当前宿主未提供 generateRaw 或 generateQuietPrompt 接口'
-    };
 }
 
 /**
@@ -704,7 +874,9 @@ export async function runDualTrackDiagnostics(overrideSettings = null, c = null)
         if (customApi.success && tavernNative.success) {
             recommendation = `独立提炼 API (${customApi.via === 'proxy' ? '酒馆后端代理' : '前端直连'}) 与酒馆原生主模型均连通正常，双轨热备可用。`;
         } else if (customApi.success && !tavernNative.success) {
-            recommendation = `独立提炼 API 连通正常，建议保持开启；酒馆原生接口不可用 (${tavernNative.error})。`;
+            recommendation = tavernNative.isEmptyReply
+                ? `独立提炼 API 连通正常，建议保持开启；酒馆原生通道触发思考/推理空回 (${tavernNative.error})，暂不适合作为主模型降级通道。`
+                : `独立提炼 API 连通正常，建议保持开启；酒馆原生接口不可用 (${tavernNative.error})。`;
         } else if (!customApi.success && tavernNative.success) {
             const detail = customApi.isCors ? 'CORS 跨域限制' : (customApi.isAuthError ? '401 密钥无效' : '独立端点故障');
             recommendation = `独立 API 不可用 (${detail})，但酒馆原生通道 (${tavernNative.via}) 正常！建议取消勾选“启用独立提炼 API”或保持主模型降级兜底开启。`;
@@ -714,6 +886,8 @@ export async function runDualTrackDiagnostics(overrideSettings = null, c = null)
     } else {
         if (tavernNative.success) {
             recommendation = `当前使用酒馆原生主模型通道 (${tavernNative.via}) 连通正常 (${tavernNative.latency}ms)，免填 Key 无 CORS 限制。`;
+        } else if (tavernNative.isEmptyReply) {
+            recommendation = `酒馆原生主模型返回空内容 (${tavernNative.error})：思考/推理模型可能耗尽了静默输出预算，建议调大酒馆主设置 Max Tokens / 降低 Reasoning Effort，或改用“独立提炼 API”。`;
         } else {
             recommendation = `酒馆原生主模型通道不可用 (${tavernNative.error})，请检查酒馆主连接或开启独立提炼 API。`;
         }

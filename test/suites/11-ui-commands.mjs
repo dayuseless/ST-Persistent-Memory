@@ -1,7 +1,7 @@
 /**
  * 测试套件: ui —— 界面组件 / 指令 / 悬浮球 / 状态栏
  * 被测模块: src/ui.js + src/ui/* + src/commands.js
- * 覆盖用例: 13 项 —— T38, T101, T102, T113, T114, T115, T116, T125, T126, T131, T132, T133, T134
+ * 覆盖用例: 15 项 —— T38, T101, T102, T113, T114, T115, T116, T125, T126, T131, T132, T133, T134, T181, T225
  *
  * 说明: 用例尾部的数字是原矩阵中的执行序号，runner 按该序号全局升序执行，
  * 以保证拆分前后执行序列完全一致（用例之间共享宿主 mock 与状态缓存，
@@ -10,6 +10,9 @@
 
 import { test, testAsync, useSuite } from '../harness.mjs';
 
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { default as assert } from 'assert';
 import { executeDigestCommand, executeForgetCommand, executeInspectCommand, executePresetCommand, executeRememberCommand, executeSceneCommand, parseCommandArgs, registerSlashCommands, SLASH_COMMAND_DEFINITIONS } from '../../src/commands.js';
 import { DEFAULT_SETTINGS, MEMORY_LIFECYCLE, MEMORY_STATUS, STATUS_BAR_DOCKS, STATUS_BAR_PRESETS, STATUS_BAR_THEMES } from '../../src/config.js';
@@ -1642,3 +1645,47 @@ test('T181: 准入诊断面板可渲染——复活拦截需可见且可读，�
     });
     assert.ok(!xss.includes('<img src=x'), '候选摘要必须转义，不得注入 HTML');
 }, 181);
+
+test('T225: 模态框堆叠层级严格高于 HUD 抽屉与悬浮球，且关闭总开关时注入快照预算同步配置', () => {
+    const currentFile = fileURLToPath(import.meta.url);
+    const rootDir = path.resolve(path.dirname(currentFile), '../../');
+    const css = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
+
+    const extractZIndex = (selectorPattern, label) => {
+        const m = css.match(new RegExp(selectorPattern + String.raw`[^}]*z-index:\s*(\d+)`, 's'));
+        assert.ok(m, `style.css 必须为 ${label} 定义 z-index`);
+        return Number(m[1]);
+    };
+
+    const zModal = extractZIndex(String.raw`\.pm-modal-backdrop\s*\{`, '.pm-modal-backdrop');
+    const zDrawer = extractZIndex(String.raw`\.pm-panel-container\s*\{`, '.pm-panel-container');
+    const zBubble = extractZIndex(String.raw`\.pm-floating-bubble\s*\{`, '.pm-floating-bubble');
+
+    assert.ok(zModal > zBubble, `模态框 z-index (${zModal}) 必须严格高于悬浮球 (${zBubble})`);
+    assert.ok(zBubble > zDrawer, `悬浮球 z-index (${zBubble}) 必须严格高于 HUD 抽屉 (${zDrawer})`);
+
+    const inspJs = fs.readFileSync(path.join(rootDir, 'src/ui/modal-inspector.js'), 'utf8');
+    const settingsJs = fs.readFileSync(path.join(rootDir, 'src/ui/modal-settings.js'), 'utf8');
+    assert.ok(!inspJs.includes('z-index: 9999999'), 'modal-inspector.js 不应硬编码低层级内联 z-index');
+    assert.ok(!settingsJs.includes('z-index: 9999999'), 'modal-settings.js 不应硬编码低层级内联 z-index');
+
+    const origSettings = JSON.parse(JSON.stringify(getSettings()));
+    try {
+        updateSettings({
+            enabled: false,
+            maxSceneTokens: 200,
+            maxTotalMemoryTokens: 650,
+            extractionMode: 'sync',
+            retrievalFusionMethod: 'rrf'
+        });
+        buildAndInjectMemoryPrompt({ dryRun: true });
+        const snap = getLastInjectionSnapshot(false);
+        assert.strictEqual(snap.enabled, false);
+        assert.strictEqual(snap.maxSceneTokens, 200, '总开关关闭时快照也应反映配置的现场预算 200');
+        assert.strictEqual(snap.maxTotalTokens, 650, '总开关关闭时快照也应反映配置的总记忆预算 650');
+        assert.strictEqual(snap.mode, 'sync');
+        assert.strictEqual(snap.fusionMethod, 'rrf');
+    } finally {
+        updateSettings(origSettings);
+    }
+}, 225);

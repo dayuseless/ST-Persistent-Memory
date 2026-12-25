@@ -1,7 +1,7 @@
 /**
  * 测试套件: observability —— 提炼/Embedding 通道遥测、双轨 API 诊断、HUD 状态条与开放 SDK
  * 被测模块: src/channel-status.js + src/api.js + src/embedding-client.js + src/ui/panel-diagnostics.js + src/sdk.js
- * 覆盖用例: 5 项 —— T218 ~ T222
+ * 覆盖用例: 6 项 —— T218 ~ T222, T224
  */
 
 import { test, testAsync, useSuite } from '../harness.mjs';
@@ -348,3 +348,59 @@ testAsync('T222: 全局开放 SDK 通道状态接口契约 (getChannelStatus 零
         loadCurrentState();
     }
 }, 222);
+
+testAsync('T224: testTavernNativeConnection 严禁伪造空回成功，并在充裕思考宿主下省略探针长度缩容', async () => {
+    const origCtx = globalThis.mockContext;
+    const origSettings = { ...getSettings() };
+
+    try {
+        resetObsTestEnv();
+
+        // 1. generateRaw 返回空字符串 -> 必须失败且标记 isEmptyReply=true，严禁伪造成 "OK"
+        const emptyStrRes = await testTavernNativeConnection({
+            generateRaw: async () => '   '
+        });
+        assert.strictEqual(emptyStrRes.success, false, '空字符串响应严禁伪造成 success: true');
+        assert.strictEqual(emptyStrRes.isEmptyReply, true);
+        assert.ok(emptyStrRes.error.includes('返回空内容'));
+
+        // 2. generateRaw 抛出 Candidate text empty -> isEmptyReply=true 且诊断建议给出具体排查方向
+        const diagEmpty = await runDualTrackDiagnostics(
+            { useCustomApi: false },
+            {
+                generateRaw: async () => {
+                    throw new Error('Google AI Studio Candidate text empty');
+                }
+            }
+        );
+        assert.strictEqual(diagEmpty.tavernNative.success, false);
+        assert.strictEqual(diagEmpty.tavernNative.isEmptyReply, true);
+        assert.ok(diagEmpty.recommendation.includes('思考/推理模型') && diagEmpty.recommendation.includes('独立提炼 API'));
+
+        // 3. makersuite + gemini-3.8-flash + 65535 -> 探针不传 responseLength，收到 OK 时正常通过
+        let probeArgs = null;
+        const okRes = await testTavernNativeConnection({
+            chatCompletionSettings: {
+                chat_completion_source: 'makersuite',
+                google_model: 'gemini-3.8-flash',
+                openai_max_tokens: 65535,
+                reasoning_effort: ''
+            },
+            generateRaw: async (args) => {
+                probeArgs = args;
+                return 'OK';
+            }
+        });
+        assert.strictEqual(okRes.success, true);
+        assert.strictEqual(okRes.via, 'tavern_generateRaw');
+        assert.strictEqual(okRes.reply, 'OK');
+        assert.strictEqual('responseLength' in probeArgs, false, '思考宿主上限充裕时探针不得缩小 responseLength');
+    } finally {
+        updateSettings(origSettings);
+        globalThis.mockContext = origCtx;
+        resetLastDigestExecutionInfo();
+        resetLastEmbeddingExecutionInfo();
+        clearStateCache();
+        loadCurrentState();
+    }
+}, 224);
