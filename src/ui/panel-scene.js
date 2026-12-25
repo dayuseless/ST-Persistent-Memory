@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - HUD 现场快照与时光机选项卡模块 (Panel Scene Tab, v0.2.0)
+ * ST-Persistent-Memory - HUD 现场快照与时光机选项卡模块 (Panel Scene Tab, v0.2.1)
  * 职责：
  * 1. 渲染 L0 现场快照编辑界面与时光机历史折叠面板 (renderSceneTab)
  * 2. 绑定快照预算、手动保存、一键撤销回滚、版本恢复与切片预览事件 (bindSceneTabEvents)

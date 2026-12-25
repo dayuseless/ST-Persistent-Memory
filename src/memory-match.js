@@ -1,5 +1,5 @@
 /**
- * 记忆文本匹配、否定对立检测、复活门禁与取代链接模块 (Memory Match, v0.2.0)
+ * 记忆文本匹配、否定对立检测、复活门禁与取代链接模块 (Memory Match, v0.2.1)
  *
  * 职责：
  * 1. 字符 Bigram Dice 文本相似度计算 (calculateTextSimilarity)

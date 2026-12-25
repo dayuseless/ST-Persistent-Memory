@@ -1,4 +1,4 @@
-/** ST-Persistent-Memory digest-window v0.2.0 */
+/** ST-Persistent-Memory digest-window v0.2.1 */
 // Build the exact slice before advancing the checkpoint. Retain overlap only
 // when the next window can also fit at least one previously unseen message.
 export function digestWindows(chat, user, start, end, count, overlap = 0, firstOnly = false) {

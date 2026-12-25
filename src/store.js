@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 会话状态缓存、原子事务与 5 级容灾持久化核心 (State Store, v0.2.0)
+ * ST-Persistent-Memory - 会话状态缓存、原子事务与 5 级容灾持久化核心 (State Store, v0.2.1)
  * 职责：
  * 1. 按会话 ID 维护 LRU 状态缓存字典 (stateCacheMap) 与当前加载会话指针
  * 2. 提供事务式批量更新包装器 (batchUpdate) 与失败完整回滚语义

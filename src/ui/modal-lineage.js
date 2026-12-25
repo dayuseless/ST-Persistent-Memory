@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 记忆演化血缘与历史时光切片模态对话框 (Lineage & Slice Modals, v0.2.0)
+ * ST-Persistent-Memory - 记忆演化血缘与历史时光切片模态对话框 (Lineage & Slice Modals, v0.2.1)
  * 职责：
  * 1. 记忆演化血缘追溯可视化弹窗 (showMemoryLineageModal)
  * 2. 历史时光切片与事实楼层投影重放弹窗 (showHistoricalSliceModal)

@@ -19,19 +19,19 @@ test/
     ├── 07-scene-timemachine.mjs      6 项  现场快照 / 时光机 / 回滚              src/scene.js
     ├── 08-worldbook.mjs             10 项  世界书关联 / 差量写回 / 升格           src/lorebook.js
     ├── 09-parser-schema.mjs          8 项  文本清洗 / JSON 容错 / Schema 准入     src/parser.js + schema.js
-    ├── 10-api-network.mjs            8 项  网络请求 / 降级 / 超时 / 鉴权           src/api.js
-    ├── 11-ui-commands.mjs           14 项  界面组件 / 指令 / 悬浮球 / 状态栏     src/ui.js + src/ui/* + commands.js
+    ├── 10-api-network.mjs            9 项  网络请求 / 降级 / 超时 / 鉴权 / 防空回  src/api.js
+    ├── 11-ui-commands.mjs           15 项  界面组件 / 指令 / 悬浮球 / 状态栏 / 层级 src/ui.js + src/ui/* + commands.js
     ├── 12-sdk-contract.mjs           5 项  外部 SDK 契约 / 状态所有权            src/sdk.js
     ├── 13-packaging-integrity.mjs    4 项  打包 / CRC / 版本一致性 / 零环守卫  scripts/pack-zip.mjs + 全仓拓扑
     ├── 14-integration-e2e.mjs        1 项  全链路集成总成                       index.js
     ├── 15-closeout.mjs               6 项  会话归属 / 摘要窗口 / 游标           src/session.js + digest-window.js + backlog.js
     ├── 16-chapter-events.mjs        12 项  章节转述 / 旧楼替换 / 切档 / 定时器  src/chapter-*.js + event-projection.js
     ├── 17-trace-graph.mjs            8 项  生成痕迹图谱 / 因果 DAG / Mermaid    src/trace.js + src/ui/modal-trace.js
-    └── 18-channel-observability.mjs  5 项  真实通道遥测 / 双轨诊断 / HUD 横幅  src/channel-status.js + api/embedding/diag
+    └── 18-channel-observability.mjs  6 项  真实通道遥测 / 双轨诊断 / HUD 横幅  src/channel-status.js + api/embedding/diag
 ```
 
 拆分当时合计 156 项（T1–T156，与拆分前逐项对应，无删改、无合并）。此后每个版本持续追加
-回归用例，**当前全量 221 项**。单独运行章节与旧楼回归可使用 `node test/test-matrix.mjs --suite chapters`，生成痕迹与通道可观测性可使用 `--suite trace` / `--suite observability`。
+回归用例，**当前全量 224 项**。单独运行章节与旧楼回归可使用 `node test/test-matrix.mjs --suite chapters`，生成痕迹与通道可观测性可使用 `--suite trace` / `--suite observability`。
 
 > 项数以 `npm test` 末行输出为唯一权威口径。本文件里的数字若与实际不一致，说明文档没跟上，
 > 应以实跑为准并顺手更新这里——不要反过来怀疑测试。
@@ -42,12 +42,12 @@ test/
 
 - **T168 不存在**，且从未在 git 历史中出现过（`git log -S "T168"` 为空）。它是编号预留后直接跳过的空位，
   不是被删除、合并或遗漏的用例。
-- 新增用例取"当前最大编号 + 1"（如 v0.1.57–0.2.0 依次追加至 T222，因 T168 跳号共 221 项），所以编号不连续属正常现象。
+- 新增用例取"当前最大编号 + 1"（如 v0.1.57–0.2.1 依次追加至 T225，因 T168 跳号共 224 项），所以编号不连续属正常现象。
 
 ## 运行
 
 ```bash
-npm test                          # 全量 221 项（权威口径）
+npm test                          # 全量 224 项（权威口径）
 node test/test-matrix.mjs --suite acl      # 只跑单个套件
 node test/test-matrix.mjs --list           # 列出全部用例与归属
 ```

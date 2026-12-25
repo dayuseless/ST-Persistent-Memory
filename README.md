@@ -1,6 +1,6 @@
 # SillyTavern 持续记忆插件 (ST-Persistent-Memory)
 
-[![Version](https://img.shields.io/badge/version-v0.2.0-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
+[![Version](https://img.shields.io/badge/version-v0.2.1-blue.svg)](https://github.com/dayuseless/ST-Persistent-Memory)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.12.0+-purple.svg)](https://github.com/SillyTavern/SillyTavern)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -131,7 +131,7 @@
 
 ### 方式二：手动离线包安装
 
-1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.2.0.zip`。
+1. 从 [Releases 页面](https://github.com/dayuseless/ST-Persistent-Memory/releases) 下载 `ST-Persistent-Memory-v0.2.1.zip`。
 2. 解压到 SillyTavern 的扩展目录中：
    ```text
    SillyTavern/public/scripts/extensions/third-party/ST-Persistent-Memory/
@@ -213,13 +213,13 @@ window.__persistentMemory.digestNow();
 
 ## 🧪 自动化测试与独立复现
 
-本插件随包提供完整的离线端到端测试工程（当前包含全部 221 项自动化测试用例，按被测源码模块拆分为 18 个测试套件，附微型运行环境 Mock；权威项数以 `npm test` 末行输出为准）。任何审计人员或开发者均可在下载或解压本插件后直接独立运行核验：
+本插件随包提供完整的离线端到端测试工程（当前包含全部 224 项自动化测试用例，按被测源码模块拆分为 18 个测试套件，附微型运行环境 Mock；权威项数以 `npm test` 末行输出为准）。任何审计人员或开发者均可在下载或解压本插件后直接独立运行核验：
 
 ```bash
 # 进入插件根目录
 cd ST-Persistent-Memory
 
-# 运行全量 221 项自动化回归测试矩阵（可用 --suite <套件名> 单独诊断）
+# 运行全量 224 项自动化回归测试矩阵（可用 --suite <套件名> 单独诊断）
 npm test
 # 或者使用 node 原生直接执行：
 node test/test-matrix.mjs
@@ -270,11 +270,24 @@ node test/test-matrix.mjs
 - **T197 ~ T208 (v0.1.60 章节协作与旧楼事件替换边界回归)**：角色全名主体校验、否定/条件/假设/数量时间/疑问句保护、旧转述复核隔离、同页切档防重复调用模型与 Node 定时器 `unref` 正常退出；
 - **T209 (v0.2.0 架构解耦与零循环依赖守卫)**：全仓 56 个运行时源码模块静态依赖图零环校验 + Phase 1–4 拆分模块对外兼容门面 100% 物理同源重导出核验；
 - **T210 ~ T217 (v0.2.0 生成痕迹追踪图谱)**：40 轮有界环形保留与静默保存、同楼层合并与 Swipe/Regenerate 平行分叉、四段全链路埋点、伴随标签回滚一致性、跨轮记忆因果 DAG 与聚焦高亮、脱敏 JSON / Mermaid 导出、SVG XSS 防御与 `/trace` 指令、SDK 零网络深拷贝隔离；
-- **T218 ~ T222 (v0.2.0 真实通道可观测性与双轨诊断)**：Embedding 执行通道遥测与跨重载持久化、独立端点 vs 酒馆原生双轨连通性诊断、统一通道健康聚合快照、HUD 状态条一键重试/追踪跳转与 XSS 防御、SDK `getChannelStatus()` 契约。
+- **T218 ~ T222 (v0.2.0 真实通道可观测性与双轨诊断)**：Embedding 执行通道遥测与跨重载持久化、独立端点 vs 酒馆原生双轨连通性诊断、统一通道健康聚合快照、HUD 状态条一键重试/追踪跳转与 XSS 防御、SDK `getChannelStatus()` 契约；
+- **T223 ~ T225 (v0.2.1 真机回归修复)**：思考/推理模型主 API 防缩容与空回自愈重试恢复、`testTavernNativeConnection` 禁伪造空回成功、模态框 `z-index` 堆叠顺序与关闭总开关时透视镜预算同步。
 
 ---
 
 ## 📝 版本历史
+
+### v0.2.1 (思考/推理模型主 API 防空回自愈、模态框层级与透视镜预算修复；224 项测试)
+
+- **修复主 API 思考/推理模型空回 (`src/api.js`, `T223`, `T224`)**：
+  - 针对 Gemini 2.5/3.x Flash/Pro、DeepSeek-R1/Reasoner 等推理模型：当酒馆宿主已配置充裕的 `openai_max_tokens`（如 `65535`）时不再覆写缩容为 `2048`/`16`（避免触发 `TempResponseLength` 导致思考耗尽预算并返回 `Candidate text empty`），并显式传递 `trimNames: false`。
+  - 新增统一 `invokeTavernNative`：遭遇空回 / `Candidate text empty` 时自动触发两级自愈（放弃长度覆写以宿主原生预算重试 `generateRaw` → 回退 `generateQuietPrompt`）。
+  - 修复 `testTavernNativeConnection()` 对空回不得伪造为 `'OK'` 的误报，精确标识 `isEmptyReply: true` 与可执行排查建议；独立 API 与后端代理通道同步补充“仅输出思考过程无正文”提示。
+- **修复模态框被侧边抽屉遮挡 (`style.css`, `bubble.js`, `modal-inspector.js`, `modal-settings.js`, `T225`)**：
+  - 统一收敛堆叠层级为 `.pm-modal-backdrop` (`2147483647`) > `.pm-floating-bubble` (`2147483641`) > `.pm-panel-container` (`2147483640`)，解决从 HUD 标题栏打开透视镜或生成痕迹图谱时右侧按钮被抽屉遮挡的问题。
+- **修复关闭总开关时透视镜预算显示回退默认值 (`src/injector.js`, `T225`)**：
+  - 在 `buildAndInjectMemoryPrompt` 的早退快照分支同步写入实际配置的 `maxSceneTokens`、`maxTotalTokens`、`mode` 与 `fusionMethod`。
+- **验证边界**：全量离线测试 **224 / 224 PASS（18 个套件，0 FAIL）**，并在本地 SillyTavern 1.19.0 + Chrome 真机完成双轨诊断实测（`轨道 2 · 酒馆原生接口: 通过 (tavern_generateRaw, 4919ms)`）、模态框置顶交互与预算同步复验。
 
 ### v0.2.0 (架构全面解耦、生成痕迹追踪图谱与真实通道可观测性；221 项测试)
 

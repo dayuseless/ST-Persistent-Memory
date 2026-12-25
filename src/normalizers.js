@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - 底层通用深拷贝与数据结构规范化工具 (Normalizers, v0.2.0)
+ * ST-Persistent-Memory - 底层通用深拷贝与数据结构规范化工具 (Normalizers, v0.2.1)
  * 职责：
  * 1. 无状态深拷贝 (safeClone)
  * 2. 世界书关联引用校验与防原型污染净化 (sanitizeLorebookRef)

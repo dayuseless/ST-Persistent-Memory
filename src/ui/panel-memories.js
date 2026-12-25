@@ -1,5 +1,5 @@
 /**
- * ST-Persistent-Memory - HUD 记忆流选项卡模块 (Panel Memories Tab, v0.2.0)
+ * ST-Persistent-Memory - HUD 记忆流选项卡模块 (Panel Memories Tab, v0.2.1)
  * 职责：
  * 1. 维护记忆流筛选、世界书过滤、搜索与多选状态
  * 2. 渲染统计横幅、诊断面板、回溯进度条、记忆卡片列表与快捷录入区 (renderMemoriesTab)

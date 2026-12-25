@@ -1,4 +1,4 @@
-/** ST-Persistent-Memory v0.2.0: 旧楼事件投影替换（仅出站请求，默认关闭）. */
+/** ST-Persistent-Memory v0.2.1: 旧楼事件投影替换（仅出站请求，默认关闭）. */
 import { MODULE_NAME } from './config.js';
 import { sessionKey, watchSession, messageVersion } from './session.js';
 

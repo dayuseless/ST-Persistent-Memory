@@ -1,4 +1,4 @@
-/** ST-Persistent-Memory session v0.2.0 */
+/** ST-Persistent-Memory session v0.2.1 */
 // SillyTavern returns a new context object on every call. Never validate a
 // deferred write against the object captured when its request was launched.
 let generation = 0;
