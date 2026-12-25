@@ -16,7 +16,7 @@ import { executeDigestRequest } from './api.js';
 import { cleanAndParseJson, unwrapJsonPayload } from './parser.js';
 import { validateConsolidatedPayload, sanitizeTriggerKeys } from './schema.js';
 import { buildConsolidationPrompt } from './prompt.js';
-import { getChatTurnCount, getChatIdentifier } from './extractor.js';
+import { getChatTurnCount, getChatIdentifier } from './digest-shared.js';
 
 export { validateConsolidatedPayload, buildConsolidationPrompt };
 

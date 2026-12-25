@@ -49,9 +49,20 @@ import {
     applyExtractedData,
     extractAndApplySyncTag
 } from './apply.js';
+import {
+    getChatTurnCount,
+    getChatIdentifier,
+    isDigestRunningFor,
+    hasActiveChatDigest,
+    markChatDigestActive,
+    unmarkChatDigestActive
+} from './digest-shared.js';
 import { setBubbleState } from './ui/bubble.js';
 
 export {
+    getChatTurnCount,
+    getChatIdentifier,
+    isDigestRunningFor,
     filterMemoriesForDigest,
     applyExtractedData,
     extractAndApplySyncTag,
@@ -103,37 +114,6 @@ function getContext() {
     return window.SillyTavern?.getContext?.() ?? null;
 }
 
-/**
- * 计算实际对话轮数 (以 AI 回复次数为基准统计真实轮次)
- */
-export function getChatTurnCount(chat) {
-    if (!Array.isArray(chat)) return 0;
-    return chat.filter(m => !m.is_user).length;
-}
-
-// 针对不同 ChatID 维护任务并发锁 (解决跨聊天串线问题)
-const activeChatDigests = new Set();
-export function isDigestRunningFor(c) {
-    return activeChatDigests.has(sessionKey(c));
-}
-
-/**
- * 获取当前聊天的全局唯一稳定标识 (无有效标识时返回 null，严禁回退到统一默认会话)
- */
-export function getChatIdentifier(c) {
-    if (!c) return null;
-    if (c.chatId) return String(c.chatId);
-    if (typeof c.getCurrentChatId === 'function') {
-        const id = c.getCurrentChatId();
-        if (id) return String(id);
-    }
-    if (c.characters && c.this_chid !== undefined && c.characters[c.this_chid]) {
-        const chatFile = c.characters[c.this_chid].chat;
-        if (chatFile) return `char_${c.this_chid}_${chatFile}`;
-    }
-    return null;
-}
-
 
 /**
  * P0-1 核心修复：带会话身份与 state_revision 版本一致性核验的异步提炼
@@ -162,7 +142,7 @@ export async function triggerAsyncDigest(force = false) {
     const taskKey = sessionKey(c);
 
     // 针对同一 ChatID 防止并发重入
-    if (activeChatDigests.has(taskKey) || isBacklogDigestRunning()) {
+    if (hasActiveChatDigest(taskKey) || isBacklogDigestRunning()) {
         console.log(`[${MODULE_NAME}] [Async] 会话 ${startChatId} 的提炼正在运行中，跳过本次重入`);
         return;
     }
@@ -198,7 +178,7 @@ export async function triggerAsyncDigest(force = false) {
         }
     }
 
-    activeChatDigests.add(taskKey);
+    markChatDigestActive(taskKey);
     let stillCurrent = watchSession(c);
     setBubbleState('digesting');
     console.log(`[${MODULE_NAME}] [Async] 启动提炼任务 (会话: ${startChatId}, 内容版本: rev.${startContentRevision}, 轮次: 第 ${currentTurn} 轮)...`);
@@ -398,7 +378,7 @@ export async function triggerAsyncDigest(force = false) {
         }
         return { success: false, error: errorMessage };
     } finally {
-        activeChatDigests.delete(taskKey);
+        unmarkChatDigestActive(taskKey);
     }
 }
 

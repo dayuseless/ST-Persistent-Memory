@@ -1,7 +1,7 @@
 /**
- * 测试套件: packaging —— 打包 / CRC / 版本一致性
- * 被测模块: scripts/pack-zip.mjs + manifest/package
- * 覆盖用例: 3 项 —— T71, T140, T143
+ * 测试套件: packaging —— 打包 / CRC / 版本一致性 / 模块架构依赖守卫
+ * 被测模块: scripts/pack-zip.mjs + manifest/package + 全仓模块拓扑
+ * 覆盖用例: 4 项 —— T71, T140, T143, T209
  *
  * 说明: 用例尾部的数字是原矩阵中的执行序号，runner 按该序号全局升序执行，
  * 以保证拆分前后执行序列完全一致（用例之间共享宿主 mock 与状态缓存，
@@ -17,6 +17,15 @@ import { default as os } from 'os';
 import { fileURLToPath } from 'url';
 import { buildStandardZip, calculateCrc32, calculateZipLayout, MAX_CLASSIC_ZIP_ENTRIES, MAX_CLASSIC_ZIP_SIZE, scanEntries } from '../../scripts/pack-zip.mjs';
 import { EXTENSION_VERSION } from '../../src/config.js';
+import * as stateMod from '../../src/state.js';
+import * as storeMod from '../../src/store.js';
+import * as settingsMod from '../../src/settings.js';
+import * as memoryOpsMod from '../../src/memory-ops.js';
+import * as normalizersMod from '../../src/normalizers.js';
+import * as lorebookMod from '../../src/lorebook.js';
+import * as sceneMod from '../../src/scene.js';
+import * as digestSharedMod from '../../src/digest-shared.js';
+import * as extractorMod from '../../src/extractor.js';
 
 useSuite('packaging');
 
@@ -43,10 +52,12 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
     assert.ok(indexContent.includes('v0.1.60'), 'index.js 头部必须标注 v0.1.60');
     assert.ok(!indexContent.includes('v0.1.49'), 'index.js 严禁残留旧版本 v0.1.49 版本头');
 
-    // 5. 各核心模块头部注释版本检查 (23 个核心模块 + 6 个 UI 子模块 = 29 个模块)
+    // 5. 各核心模块头部注释版本检查 (28 个核心模块 + 6 个 UI 子模块 = 34 个模块)
     const checkModules = [
         'src/session.js',
+        'src/normalizers.js',
         'src/digest-window.js',
+        'src/digest-shared.js',
         'src/chapter-coop.js',
         'src/chapter-observer.js',
         'src/event-projection.js',
@@ -60,6 +71,9 @@ test('T71: 全工程版本标识严格一致性核验 (manifest, config, package
         'src/scene.js',
         'src/sdk.js',
         'src/migration.js',
+        'src/store.js',
+        'src/settings.js',
+        'src/memory-ops.js',
         'src/state.js',
         'src/extractor.js',
         'src/parser.js',
@@ -204,3 +218,74 @@ test('T143: ZIP 打包器极端容量防御与符号链接过滤测试 (P2 闭�
         } catch {}
     }
 }, 143);
+
+test('T209: 运行时模块零循环依赖守卫与 Phase 2 解耦同源重导出契约验证', () => {
+    const currentFile = fileURLToPath(import.meta.url);
+    const rootDir = path.resolve(path.dirname(currentFile), '../../');
+
+    // 1. 静态扫描 index.js 与 src/**/*.js 依赖图，断言绝对无环 (DAG)
+    const jsFiles = [path.join(rootDir, 'index.js')];
+    function walkSrc(dir) {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) walkSrc(full);
+            else if (entry.name.endsWith('.js')) jsFiles.push(full);
+        }
+    }
+    walkSrc(path.join(rootDir, 'src'));
+
+    const adj = new Map();
+    const importRe = /^(?:import(?:\s+[\s\S]*?\s+from)?|export\s+\{[\s\S]*?\}\s+from)\s*['"]([^'"]+)['"]/gm;
+    for (const filePath of jsFiles) {
+        const rel = path.relative(rootDir, filePath).replace(/\\/g, '/');
+        const baseDir = path.posix.dirname(rel);
+        const content = fs.readFileSync(filePath, 'utf8');
+        const deps = [];
+        for (const m of content.matchAll(importRe)) {
+            if (m[1].startsWith('.')) {
+                deps.push(path.posix.normalize(path.posix.join(baseDir, m[1])));
+            }
+        }
+        adj.set(rel, [...new Set(deps)]);
+    }
+
+    const cycles = [];
+    const visiting = new Set();
+    const visited = new Set();
+    function dfs(u, stack) {
+        visiting.add(u);
+        stack.push(u);
+        for (const v of (adj.get(u) || [])) {
+            if (visiting.has(v)) {
+                cycles.push(stack.slice(stack.indexOf(v)).concat(v).join(' -> '));
+            } else if (!visited.has(v)) {
+                dfs(v, stack);
+            }
+        }
+        stack.pop();
+        visiting.delete(u);
+        visited.add(u);
+    }
+    for (const node of adj.keys()) {
+        if (!visited.has(node)) dfs(node, []);
+    }
+    assert.deepStrictEqual(cycles, [], `检测到运行时模块循环依赖: ${cycles.join('; ')}`);
+
+    // 2. 验证 Phase 2 拆分模块对外兼容门面 100% 物理同源重导出
+    for (const sym of ['getState', 'batchUpdate', 'loadCurrentState', 'clearStateCache', 'onStateChange', 'markContentDirty', 'saveCurrentState', 'getStateSnapshot', 'getCurrentChatId']) {
+        assert.strictEqual(stateMod[sym], storeMod[sym], `state.js 必须同源重导出 store.js 的 ${sym}`);
+    }
+    for (const sym of ['getSettings', 'updateSettings', 'saveSettingsImmediately']) {
+        assert.strictEqual(stateMod[sym], settingsMod[sym], `state.js 必须同源重导出 settings.js 的 ${sym}`);
+    }
+    for (const sym of ['addMemory', 'updateMemory', 'deleteMemory', 'purgeArchivedMemories', 'findDormantResurrectCandidate', 'applyInactivitySleep', 'getMemoryLineage', 'reindexAllMemories', 'exportMemoryData', 'importMemoryData', 'setMemoryLifecycle', 'cycleMemoryStatus', 'cycleMemoryType']) {
+        assert.strictEqual(stateMod[sym], memoryOpsMod[sym], `state.js 必须同源重导出 memory-ops.js 的 ${sym}`);
+    }
+    assert.strictEqual(lorebookMod.sanitizeLorebookRef, normalizersMod.sanitizeLorebookRef, 'lorebook.js 必须同源重导出 normalizers.js 的 sanitizeLorebookRef');
+    assert.strictEqual(stateMod.sanitizeLorebookRef, normalizersMod.sanitizeLorebookRef, 'state.js 必须同源重导出 normalizers.js 的 sanitizeLorebookRef');
+    assert.strictEqual(sceneMod.normalizeSceneState, normalizersMod.normalizeSceneState, 'scene.js 必须同源重导出 normalizers.js 的 normalizeSceneState');
+    assert.strictEqual(sceneMod.normalizeSceneHistory, normalizersMod.normalizeSceneHistory, 'scene.js 必须同源重导出 normalizers.js 的 normalizeSceneHistory');
+    for (const sym of ['getChatTurnCount', 'getChatIdentifier', 'isDigestRunningFor']) {
+        assert.strictEqual(extractorMod[sym], digestSharedMod[sym], `extractor.js 必须同源重导出 digest-shared.js 的 ${sym}`);
+    }
+}, 209);

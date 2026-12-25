@@ -10,7 +10,10 @@
  */
 
 import { MODULE_NAME, MEMORY_SCOPE, MEMORY_LIFECYCLE } from './config.js';
-import { getState, batchUpdate, markContentDirty } from './state.js';
+import { getState, batchUpdate, markContentDirty } from './store.js';
+import { sanitizeLorebookRef } from './normalizers.js';
+
+export { sanitizeLorebookRef };
 import { watchSession } from './session.js';
 import { recordAclAudit } from './acl.js';
 
@@ -72,43 +75,6 @@ async function saveVerifiedBook(c, name, original, book, valid) {
     } finally {
         writing.delete(name);
     }
-}
-/**
- * 校验并规范化世界书关联结构 (lorebook_ref)
- * 防止对象注入、原型污染与非安全字段，记录升格溯源 (P2-01)
- */
-export function sanitizeLorebookRef(rawLb) {
-    if (!rawLb || typeof rawLb !== 'object') return null;
-    const entryName = typeof rawLb.entry_name === 'string' ? rawLb.entry_name.trim().slice(0, 80) : '';
-    const bookName = typeof rawLb.book === 'string' ? rawLb.book.trim().slice(0, 80) : '';
-    let uidVal = null;
-    if (Number.isInteger(rawLb.entry_uid)) {
-        uidVal = rawLb.entry_uid;
-    } else if (rawLb.entry_uid !== null && rawLb.entry_uid !== undefined && !isNaN(Number(rawLb.entry_uid))) {
-        uidVal = Number(rawLb.entry_uid);
-    }
-    if (!entryName && uidVal === null) return null;
-
-    const res = {
-        book: bookName,
-        entry_uid: uidVal,
-        entry_name: entryName
-    };
-    if (rawLb.file_name && typeof rawLb.file_name === 'string') {
-        res.file_name = rawLb.file_name.trim().slice(0, 80);
-    }
-    if (rawLb.promoted_from_scope && typeof rawLb.promoted_from_scope === 'string') {
-        res.promoted_from_scope = rawLb.promoted_from_scope.trim();
-    }
-    if (rawLb.original_character && typeof rawLb.original_character === 'string') {
-        res.original_character = rawLb.original_character.trim();
-    }
-    if (Array.isArray(rawLb.original_known_by)) {
-        res.original_known_by = rawLb.original_known_by
-            .filter(k => typeof k === 'string' && k.trim())
-            .map(k => k.trim());
-    }
-    return res;
 }
 
 /**

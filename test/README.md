@@ -22,14 +22,14 @@ test/
     ├── 10-api-network.mjs            8 项  网络请求 / 降级 / 超时 / 鉴权           src/api.js
     ├── 11-ui-commands.mjs           14 项  界面组件 / 指令 / 悬浮球 / 状态栏     src/ui.js + src/ui/* + commands.js
     ├── 12-sdk-contract.mjs           5 项  外部 SDK 契约 / 状态所有权            src/sdk.js
-    ├── 13-packaging-integrity.mjs    3 项  打包 / CRC / 版本一致性               scripts/pack-zip.mjs + manifest
+    ├── 13-packaging-integrity.mjs    4 项  打包 / CRC / 版本一致性 / 零环守卫  scripts/pack-zip.mjs + 全仓拓扑
     ├── 14-integration-e2e.mjs        1 项  全链路集成总成                       index.js
     ├── 15-closeout.mjs               6 项  会话归属 / 摘要窗口 / 游标           src/session.js + digest-window.js + backlog.js
     └── 16-chapter-events.mjs        12 项  章节转述 / 旧楼替换 / 切档 / 定时器  src/chapter-*.js + event-projection.js
 ```
 
 拆分当时合计 156 项（T1–T156，与拆分前逐项对应，无删改、无合并）。此后每个版本持续追加
-回归用例，**当前全量 207 项**。单独运行章节与旧楼回归可使用 `node test/test-matrix.mjs --suite chapters`。
+回归用例，**当前全量 208 项**。单独运行章节与旧楼回归可使用 `node test/test-matrix.mjs --suite chapters`。
 
 > 项数以 `npm test` 末行输出为唯一权威口径。本文件里的数字若与实际不一致，说明文档没跟上，
 > 应以实跑为准并顺手更新这里——不要反过来怀疑测试。
@@ -45,7 +45,7 @@ test/
 ## 运行
 
 ```bash
-npm test                          # 全量 207 项（权威口径）
+npm test                          # 全量 208 项（权威口径）
 node test/test-matrix.mjs --suite acl      # 只跑单个套件
 node test/test-matrix.mjs --list           # 列出全部用例与归属
 ```

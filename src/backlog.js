@@ -29,7 +29,7 @@ import {
     getChatTurnCount,
     getChatIdentifier,
     isDigestRunningFor
-} from './extractor.js';
+} from './digest-shared.js';
 import { watchSession } from './session.js';
 import { collectEvents, eventInstructions, mergeEvents } from './event-projection.js';
 import { digestWindows } from './digest-window.js';

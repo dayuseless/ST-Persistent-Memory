@@ -11,7 +11,7 @@
  */
 
 import { MODULE_NAME } from './config.js';
-import { getSettings } from './state.js';
+import { getSettings } from './settings.js';
 
 export const DIGEST_REQUEST_TIMEOUT_MS = 45000;  // 45秒提炼请求硬超时
 export const TEST_CONNECTION_TIMEOUT_MS = 15000; // 15秒接口连通性测试超时
