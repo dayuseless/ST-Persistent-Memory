@@ -14,7 +14,7 @@ import {
     exportTracePackage,
     formatTraceGraphMermaid
 } from '../trace.js';
-import { escapeHtml } from './common.js';
+import { escapeHtml, getEffectiveUiTheme } from './common.js';
 import { showMemoryLineageModal } from './modal-lineage.js';
 
 const HEALTH_THEME = {
@@ -336,7 +336,7 @@ export function showGenerationTraceModal(options = {}) {
     const backdrop = document.createElement('div');
     backdrop.className = 'pm-modal-backdrop';
     backdrop.id = 'pm-trace-graph-modal';
-    backdrop.style.zIndex = '9999999';
+    backdrop.setAttribute('data-pm-theme', getEffectiveUiTheme());
     backdrop.innerHTML = `
         <div class="pm-modal-card" style="width: 96%; max-width: 940px; max-height: 92vh; display: flex; flex-direction: column; padding: 16px 20px; box-sizing: border-box; background: #ffffff; border-radius: 10px; border: 1px solid #cbd5e1; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.28);">
             <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; gap: 10px;">
@@ -377,8 +377,8 @@ export function showGenerationTraceModal(options = {}) {
                 <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#10b981;"></span> 正常</span>
                 <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#f59e0b;"></span> 降级/拦截</span>
                 <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ef4444;"></span> 异常报错</span>
-                <span style="color:#7c3aed;">┄┄ Swipe/重生成分叉</span>
-                <span style="color:#2563eb;">━━ 记忆诞生/召回/演进因果</span>
+                <span class="pm-trace-legend-branch" style="color:#7c3aed;">┄┄ Swipe/重生成分叉</span>
+                <span class="pm-trace-legend-causal" style="color:#2563eb;">━━ 记忆诞生/召回/演进因果</span>
             </div>
 
             <!-- 下方四段式详情面板 -->
@@ -403,9 +403,7 @@ export function showGenerationTraceModal(options = {}) {
 
         backdrop.querySelectorAll('[data-trace-filter]').forEach(btn => {
             const active = btn.getAttribute('data-trace-filter') === filterMode;
-            btn.style.background = active ? '#0284c7' : '#f1f5f9';
-            btn.style.color = active ? '#ffffff' : '#334155';
-            btn.style.borderColor = active ? '#0284c7' : '#cbd5e1';
+            btn.classList.toggle('pm-filter-active', active);
         });
 
         const memSelect = backdrop.querySelector('#pm-trace-mem-select');

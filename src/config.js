@@ -57,6 +57,13 @@ export const STATUS_BAR_THEMES = {
     MINIMAL: 'minimal'          // 极简极净 (黑白纯净)
 };
 
+// 控制台与弹窗界面主题 (智能跟随酒馆 / 浅色 / 暗夜)
+export const UI_THEMES = {
+    AUTO: 'auto',
+    LIGHT: 'light',
+    DARK: 'dark'
+};
+
 // 场景状态栏 HUD 预设模板
 export const STATUS_BAR_PRESETS = {
     DEFAULT: {
@@ -87,6 +94,7 @@ export const STATUS_BAR_PRESETS = {
 
 export const DEFAULT_SETTINGS = {
     enabled: true,
+    uiTheme: 'auto',           // 界面主题: 'auto' (自动跟随酒馆) | 'light' (浅色) | 'dark' (暗夜)
     chapterCooperation: false,
     autoHideCovered: false,
     keepRecentFloors: 12,

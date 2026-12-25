@@ -118,6 +118,7 @@ export function renderMemoryCard(mem, selectedMemoryIds = new Set(), currentFloo
                 </button>
                 <span class="pm-scope-badge ${scopeClass}">${scopeLabel}</span>
                 ${lifecycleBadge}
+                ${mem.witness === false ? `<button class="pm-witness-badge pm-witness-unseen" data-action="toggle-witness" title="主角未亲历（默认不注入提示词，防开天眼）。点击切换为已亲历"><i class="fa-solid fa-eye-slash"></i> 未亲历</button>` : ''}
                 ${wakeBadge}
                 <div class="pm-card-actions">
                     <button class="pm-edit-btn" title="编辑记忆内容与触发词" data-action="edit"><i class="fa-solid fa-pen-to-square"></i></button>
@@ -125,9 +126,10 @@ export function renderMemoryCard(mem, selectedMemoryIds = new Set(), currentFloo
                 </div>
             </div>
             <div class="pm-card-content" data-role="view-content">${escapeHtml(mem.content)}</div>
-            <div class="pm-card-bottom-row" style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px;">
+            <div class="pm-card-bottom-row" style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px; gap: 6px; flex-wrap: wrap;">
                 ${keysHtml ? `<div class="pm-card-keys" data-role="view-keys">${keysHtml}</div>` : '<div></div>'}
                 <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+                    ${Number.isFinite(mem.floor) && mem.floor > 0 ? `<span class="pm-floor-tag" title="记录于第 ${mem.floor} 轮">第${mem.floor}轮</span>` : ''}
                     ${lineageBtn}
                     ${mem.lorebook_ref && mem.lorebook_ref.entry_name ? `
                         <span class="pm-lorebook-tag" title="关联世界书: ${escapeHtml(mem.lorebook_ref.file_name || mem.lorebook_ref.book || '')} [UID: ${escapeHtml(String(mem.lorebook_ref.entry_uid ?? ''))}]">
@@ -146,7 +148,18 @@ export function renderMemoryCard(mem, selectedMemoryIds = new Set(), currentFloo
             </div>
             <!-- 行内即时编辑表单 (默认隐藏) -->
             <div class="pm-card-edit-box" data-role="edit-box" style="display: none; margin-top: 8px;">
-                <textarea class="pm-input pm-edit-content-input" rows="2" maxlength="150" placeholder="记忆正文 (上限150字)" style="width: 100%; box-sizing: border-box; font-size: 13px; margin-bottom: 6px; resize: vertical; line-height: 1.4;">${escapeHtml(mem.content)}</textarea>
+                <textarea class="pm-input pm-edit-content-input" rows="3" maxlength="400" placeholder="记忆正文 (上限 400 字)" style="width: 100%; box-sizing: border-box; font-size: 13px; margin-bottom: 4px; resize: vertical; line-height: 1.45;">${escapeHtml(mem.content)}</textarea>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px;">
+                    <span class="pm-edit-char-count">${(mem.content || '').length} / 400</span>
+                    <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #64748b;">
+                        <span>主角亲历:</span>
+                        <select class="pm-input pm-edit-witness-select" style="width: auto; padding: 2px 6px; font-size: 11px;">
+                            <option value="" ${mem.witness === undefined ? 'selected' : ''}>未标注（默认注入）</option>
+                            <option value="true" ${mem.witness === true ? 'selected' : ''}>已亲历（注入）</option>
+                            <option value="false" ${mem.witness === false ? 'selected' : ''}>未亲历（仅留档）</option>
+                        </select>
+                    </label>
+                </div>
                 <input type="text" class="pm-input pm-edit-keys-input" placeholder="触发关键词 (逗号分隔，如: 约定, 礼物)" value="${escapeHtml((mem.trigger_keys || []).join(', '))}" style="width: 100%; box-sizing: border-box; font-size: 12px; margin-bottom: 6px;">
                 <input type="text" class="pm-input pm-edit-lore-input" placeholder="关联世界书条目 (可选，如: 断钢圣剑)" value="${escapeHtml(mem.lorebook_ref?.entry_name || '')}" style="width: 100%; box-sizing: border-box; font-size: 12px; margin-bottom: 8px;">
                 <div style="display: flex; gap: 6px; justify-content: flex-end;">

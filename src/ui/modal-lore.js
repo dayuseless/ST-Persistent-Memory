@@ -7,7 +7,7 @@
  */
 
 import { MEMORY_SCOPE } from '../config.js';
-import { escapeHtml } from './common.js';
+import { escapeHtml, getEffectiveUiTheme } from './common.js';
 
 /**
  * 弹出记忆差量写回世界书条目的确认预览对话框
@@ -19,7 +19,7 @@ export function showSyncLoreModal(preview, onConfirm) {
     document.querySelectorAll('#pm-lore-sync-modal').forEach(el => el.remove());
 
     const modalHtml = `
-        <div class="pm-modal-backdrop" id="pm-lore-sync-modal">
+        <div class="pm-modal-backdrop" id="pm-lore-sync-modal" data-pm-theme="${getEffectiveUiTheme()}">
             <div class="pm-modal-card">
                 <div class="pm-modal-header">
                     <span style="font-weight: 700; color: #0284c7; font-size: 13px; display: flex; align-items: center; gap: 6px;">
@@ -111,7 +111,7 @@ export function showPromoteLoreModal(mem, activeBookName, onConfirm) {
     ` : '';
 
     const modalHtml = `
-        <div class="pm-modal-backdrop" id="pm-lore-promote-modal">
+        <div class="pm-modal-backdrop" id="pm-lore-promote-modal" data-pm-theme="${getEffectiveUiTheme()}">
             <div class="pm-modal-card">
                 <div class="pm-modal-header">
                     <span style="font-weight: 700; color: #b45309; font-size: 13px; display: flex; align-items: center; gap: 6px;">

@@ -8,7 +8,7 @@
 import { getState } from '../store.js';
 import { getMemoryLineage } from '../memory-ops.js';
 import { getSceneHistory, restoreSceneSnapshot } from '../scene.js';
-import { escapeHtml } from './common.js';
+import { escapeHtml, getEffectiveUiTheme } from './common.js';
 
 /**
  * 弹出指定记忆的演化血缘追溯 (Evolution Lineage) 模态窗口
@@ -138,7 +138,7 @@ export function showMemoryLineageModal(memoryId) {
     }
 
     const modalHtml = `
-        <div class="pm-modal-backdrop" id="pm-lineage-modal">
+        <div class="pm-modal-backdrop" id="pm-lineage-modal" data-pm-theme="${getEffectiveUiTheme()}">
             <div class="pm-modal-card" style="max-width: 580px; width: 92vw; max-height: 85vh; display: flex; flex-direction: column;">
                 <div class="pm-modal-header">
                     <span style="font-weight: 700; color: #4338ca; font-size: 13px; display: flex; align-items: center; gap: 6px;">
@@ -202,7 +202,7 @@ export function showHistoricalSliceModal(historyIndex, onRestored) {
         : '未限定 (自动)';
 
     const modalHtml = `
-        <div class="pm-modal-backdrop" id="pm-history-slice-modal">
+        <div class="pm-modal-backdrop" id="pm-history-slice-modal" data-pm-theme="${getEffectiveUiTheme()}">
             <div class="pm-modal-card" style="max-width: 600px; width: 92vw; max-height: 85vh; display: flex; flex-direction: column;">
                 <div class="pm-modal-header">
                     <span style="font-weight: 700; color: #0284c7; font-size: 13px; display: flex; align-items: center; gap: 6px;">

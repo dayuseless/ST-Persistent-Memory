@@ -289,41 +289,46 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 14px 18px;
+    padding: 12px 14px;
     border-bottom: 1px solid #e2e8f0;
     background: #ffffff;
+    gap: 8px;
 }
 
 .pm-title-group {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+    min-width: 0;
 }
 
 .pm-title-icon {
     color: #2563eb;
-    font-size: 18px;
+    font-size: 17px;
+    flex-shrink: 0;
 }
 
 .pm-title-text {
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 700;
     color: #0f172a;
     letter-spacing: -0.2px;
+    white-space: nowrap;
 }
 
 .pm-header-stats {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin-left: 6px;
+    gap: 4px;
+    margin-left: 2px;
+    flex-shrink: 0;
 }
 
 .pm-hero-pill {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 7px;
+    padding: 2px 6px;
     border-radius: 4px;
     font-size: 11px;
     font-weight: 600;
@@ -331,32 +336,48 @@
     background: #f1f5f9;
     color: #334155;
     border: 1px solid #e2e8f0;
+    white-space: nowrap;
 }
 
 .pm-header-actions {
     display: flex;
-    gap: 6px;
+    gap: 5px;
+    align-items: center;
+    flex-shrink: 0;
 }
 
 .pm-btn-icon {
-    background: #f8fafc;
-    border: 1px solid #cbd5e1;
-    color: #475569;
-    width: 32px;
-    height: 32px;
+    background: var(--pm-surface-subtle, #f8fafc);
+    border: 1px solid var(--pm-border-strong, #cbd5e1);
+    color: var(--pm-text-secondary, #475569);
+    min-width: 30px;
+    height: 30px;
+    padding: 0 7px;
     border-radius: 6px;
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
+    gap: 4px;
     cursor: pointer;
-    font-size: 14px;
-    transition: background 0.15s, color 0.15s, border-color 0.15s;
+    font-size: 13px;
+    font-weight: 600;
+    transition: background 0.15s, color 0.15s, border-color 0.15s, transform 0.12s;
+}
+
+.pm-btn-icon .pm-btn-label {
+    font-size: 11px;
+    line-height: 1;
+    white-space: nowrap;
 }
 
 .pm-btn-icon:hover {
-    background: #f1f5f9;
-    color: #0f172a;
-    border-color: #94a3b8;
+    background: var(--pm-hover-bg, #f1f5f9);
+    color: var(--pm-text, #0f172a);
+    border-color: var(--pm-text-muted, #94a3b8);
+}
+
+.pm-btn-icon:active {
+    transform: scale(0.96);
 }
 
 .pm-spinning {
@@ -1002,13 +1023,13 @@
     border-color: #0284c7;
 }
 
-/* 记忆卡片写入设定按钮 */
+/* 记忆卡片写入设定按钮 (次级幽灵样式降噪) */
 .pm-sync-lore-btn {
     font-size: 10px;
     padding: 1px 6px;
     height: 20px;
     border-radius: 4px;
-    background: #f0fdf4;
+    background: transparent;
     border: 1px solid #bbf7d0;
     color: #16a34a;
     cursor: pointer;
@@ -1024,19 +1045,19 @@
     color: #15803d;
 }
 .pm-sync-lore-btn.pm-synced {
-    background: #f1f5f9;
+    background: transparent;
     border-color: #cbd5e1;
     color: #64748b;
 }
 
-/* 记忆升格为世界书独立新词条按钮 */
+/* 记忆升格为世界书独立新词条按钮 (次级幽灵样式降噪) */
 .pm-promote-lore-btn {
     font-size: 10px;
     padding: 1px 6px;
     height: 20px;
     border-radius: 4px;
-    background: #fffbeb;
-    border: 1px solid #fde68a;
+    background: transparent;
+    border: 1px solid #e2e8f0;
     color: #b45309;
     cursor: pointer;
     display: inline-flex;
@@ -1141,9 +1162,10 @@
     font-size: 12px;
 }
 .pm-search-input {
-    border: none;
-    outline: none;
-    background: transparent;
+    border: none !important;
+    outline: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
     font-size: 12px;
     color: #0f172a;
     width: 100%;
@@ -1426,5 +1448,479 @@
     color: #1e293b;
     line-height: 1.4;
 }
+
+/* ─────────────────────────────────────────────────────────────────────────────
+ * 12. v0.2.1 UX 友好升级组件与智能主题变量 (Light 默认 + [data-pm-theme="dark"] 暗夜)
+ * ───────────────────────────────────────────────────────────────────────────── */
+.pm-panel-container,
+.pm-modal-backdrop,
+.pm-native-box {
+    --pm-bg: #f8fafc;
+    --pm-surface: #ffffff;
+    --pm-surface-subtle: #f8fafc;
+    --pm-border: #e2e8f0;
+    --pm-border-strong: #cbd5e1;
+    --pm-text: #0f172a;
+    --pm-text-secondary: #475569;
+    --pm-text-muted: #64748b;
+    --pm-accent: #2563eb;
+    --pm-accent-soft: rgba(37, 99, 235, 0.12);
+    --pm-hover-bg: #f1f5f9;
+    --pm-input-bg: #ffffff;
+}
+
+/* 暂停启用引导条 */
+.pm-disabled-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+    border: 1px solid #fde68a;
+    color: #92400e;
+    font-size: 12px;
+}
+
+.pm-disabled-banner-text {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    line-height: 1.35;
+}
+
+/* 精简单行通道条 */
+.pm-channel-compact {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 10px !important;
+    margin-bottom: 4px !important;
+    font-size: 11px;
+}
+
+/* 折叠式手动新增触发条 */
+.pm-quick-add-toggle {
+    width: 100%;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px dashed var(--pm-border-strong, #cbd5e1);
+    background: var(--pm-surface, #ffffff);
+    color: var(--pm-accent, #2563eb);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: all 0.15s ease;
+}
+
+.pm-quick-add-toggle:hover {
+    background: var(--pm-hover-bg, #f1f5f9);
+    border-color: var(--pm-accent, #2563eb);
+}
+
+/* 主角未亲历 (witness=false) 可点击徽章 */
+.pm-witness-badge {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    transition: all 0.15s ease;
+}
+
+.pm-witness-unseen {
+    background: #fef3c7;
+    color: #b45309;
+    border: 1px solid #fcd34d;
+}
+
+.pm-witness-unseen:hover {
+    background: #fde68a;
+    color: #78350f;
+}
+
+/* 记忆发生轮次标签 */
+.pm-floor-tag {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: #f1f5f9;
+    color: #64748b;
+    border: 1px solid #e2e8f0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.pm-edit-char-count {
+    font-size: 10px;
+    color: #64748b;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* 零状态新手引导卡 */
+.pm-empty-onboarding {
+    text-align: center;
+    padding: 20px 14px;
+    border: 1px dashed var(--pm-border-strong, #cbd5e1);
+    border-radius: 8px;
+    background: var(--pm-surface-subtle, #f8fafc);
+    color: var(--pm-text-secondary, #475569);
+}
+
+.pm-empty-actions {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+}
+
+/* 3 段式主题切换控件 */
+.pm-theme-seg {
+    display: inline-flex;
+    background: var(--pm-surface-subtle, #f1f5f9);
+    border: 1px solid var(--pm-border, #e2e8f0);
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+}
+
+.pm-theme-seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--pm-text-secondary, #475569);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: all 0.15s ease;
+}
+
+.pm-theme-seg-btn:hover {
+    color: var(--pm-text, #0f172a);
+}
+
+.pm-theme-seg-btn.pm-theme-active {
+    background: var(--pm-surface, #ffffff);
+    color: var(--pm-accent, #2563eb);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* 超窄屏幕隐藏顶栏按钮文字标签保留图标 */
+@media screen and (max-width: 460px) {
+    .pm-btn-icon .pm-btn-label {
+        display: none;
+    }
+    .pm-btn-icon {
+        width: 30px;
+        padding: 0;
+    }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+ * 13. 暗夜深色模式全面适配 ([data-pm-theme="dark"])
+ * ───────────────────────────────────────────────────────────────────────────── */
+.pm-panel-container[data-pm-theme="dark"],
+.pm-modal-backdrop[data-pm-theme="dark"],
+.pm-native-box[data-pm-theme="dark"] {
+    --pm-bg: #0f172a;
+    --pm-surface: #1e293b;
+    --pm-surface-subtle: #162032;
+    --pm-border: #334155;
+    --pm-border-strong: #475569;
+    --pm-text: #f1f5f9;
+    --pm-text-secondary: #cbd5e1;
+    --pm-text-muted: #94a3b8;
+    --pm-accent: #60a5fa;
+    --pm-accent-soft: rgba(59, 130, 246, 0.22);
+    --pm-hover-bg: #273548;
+    --pm-input-bg: #0b1220;
+    color-scheme: dark;
+}
+
+.pm-panel-container[data-pm-theme="dark"] {
+    background: #0f172a !important;
+    border-left-color: #334155 !important;
+    color: #f1f5f9 !important;
+    box-shadow: -8px 0 30px rgba(0, 0, 0, 0.55) !important;
+}
+
+[data-pm-theme="dark"] .pm-panel-header,
+[data-pm-theme="dark"] .pm-tab-bar {
+    background: #0f172a !important;
+    border-color: #334155 !important;
+}
+
+[data-pm-theme="dark"] .pm-title-text,
+[data-pm-theme="dark"] .pm-section-title {
+    color: #f1f5f9 !important;
+}
+
+[data-pm-theme="dark"] .pm-title-icon {
+    color: #60a5fa !important;
+}
+
+[data-pm-theme="dark"] .pm-panel-body {
+    background: #0b1220 !important;
+}
+
+[data-pm-theme="dark"] .pm-stats-banner,
+[data-pm-theme="dark"] .pm-section-card,
+[data-pm-theme="dark"] .pm-quick-box,
+[data-pm-theme="dark"] .pm-card,
+[data-pm-theme="dark"] .pm-modal-card,
+[data-pm-theme="dark"] .pm-scene-history-panel,
+[data-pm-theme="dark"] .pm-lineage-card,
+[data-pm-theme="dark"] .pm-native-box {
+    background: #1e293b !important;
+    border-color: #334155 !important;
+    color: #f1f5f9 !important;
+}
+
+[data-pm-theme="dark"] .pm-card:hover {
+    border-color: #475569 !important;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+[data-pm-theme="dark"] .pm-card-dormant {
+    background: #162032 !important;
+    border-color: #334155 !important;
+}
+
+[data-pm-theme="dark"] .pm-card-woken {
+    background: #27231a !important;
+    border-color: #b45309 !important;
+}
+
+[data-pm-theme="dark"] .pm-card-selected {
+    background: #172554 !important;
+    border-color: #3b82f6 !important;
+}
+
+[data-pm-theme="dark"] .pm-card-content,
+[data-pm-theme="dark"] .pm-history-desc,
+[data-pm-theme="dark"] .pm-status-box,
+[data-pm-theme="dark"] .pm-radio-label,
+[data-pm-theme="dark"] .pm-lineage-section-title,
+[data-pm-theme="dark"] .pm-select-all-label {
+    color: #e2e8f0 !important;
+}
+
+[data-pm-theme="dark"] .pm-stat-label,
+[data-pm-theme="dark"] .pm-input-label,
+[data-pm-theme="dark"] .pm-history-meta,
+[data-pm-theme="dark"] .pm-empty-hint,
+[data-pm-theme="dark"] .pm-edit-char-count {
+    color: #94a3b8 !important;
+}
+
+[data-pm-theme="dark"] .pm-hero-pill,
+[data-pm-theme="dark"] .pm-key-pill,
+[data-pm-theme="dark"] .pm-floor-tag,
+[data-pm-theme="dark"] .pm-status-box,
+[data-pm-theme="dark"] .pm-scene-history-bar,
+[data-pm-theme="dark"] .pm-lineage-section {
+    background: #162032 !important;
+    border-color: #334155 !important;
+    color: #cbd5e1 !important;
+}
+
+[data-pm-theme="dark"] .pm-tab-btn {
+    color: #94a3b8;
+}
+[data-pm-theme="dark"] .pm-tab-btn:hover {
+    color: #f1f5f9;
+    background: #1e293b;
+}
+[data-pm-theme="dark"] .pm-tab-btn.pm-active {
+    color: #60a5fa;
+    border-bottom-color: #60a5fa;
+    background: rgba(59, 130, 246, 0.14);
+}
+
+[data-pm-theme="dark"] .pm-input,
+[data-pm-theme="dark"] .pm-input[type="number"],
+[data-pm-theme="dark"] select.pm-input,
+[data-pm-theme="dark"] #pm-trace-mem-select {
+    background: #0b1220 !important;
+    border-color: #475569 !important;
+    color: #f1f5f9 !important;
+}
+
+[data-pm-theme="dark"] .pm-input:focus {
+    border-color: #60a5fa !important;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25) !important;
+}
+
+[data-pm-theme="dark"] .pm-search-box {
+    background: #0b1220 !important;
+    border-color: #475569 !important;
+}
+
+[data-pm-theme="dark"] .pm-search-input {
+    background: transparent !important;
+    color: #f1f5f9 !important;
+    box-shadow: none !important;
+}
+
+[data-pm-theme="dark"] .pm-search-input::placeholder {
+    color: #64748b !important;
+}
+
+[data-pm-theme="dark"] .pm-btn-icon,
+[data-pm-theme="dark"] .pm-btn-secondary,
+[data-pm-theme="dark"] .pm-btn-test,
+[data-pm-theme="dark"] .pm-btn-sm,
+[data-pm-theme="dark"] .pm-preset-pill,
+[data-pm-theme="dark"] .pm-gameplay-pill,
+[data-pm-theme="dark"] .pm-bulk-btn,
+[data-pm-theme="dark"] .pm-history-slice-btn {
+    background: #273548 !important;
+    border-color: #475569 !important;
+    color: #e2e8f0 !important;
+}
+
+[data-pm-theme="dark"] .pm-btn-icon:hover,
+[data-pm-theme="dark"] .pm-btn-secondary:hover,
+[data-pm-theme="dark"] .pm-btn-test:hover,
+[data-pm-theme="dark"] .pm-btn-sm:hover,
+[data-pm-theme="dark"] .pm-preset-pill:hover,
+[data-pm-theme="dark"] .pm-gameplay-pill:hover,
+[data-pm-theme="dark"] .pm-bulk-btn:hover,
+[data-pm-theme="dark"] .pm-history-slice-btn:hover {
+    background: #334155 !important;
+    border-color: #64748b !important;
+    color: #ffffff !important;
+}
+
+[data-pm-theme="dark"] .pm-gameplay-pill.pm-gameplay-active {
+    background: rgba(59, 130, 246, 0.25) !important;
+    border-color: #60a5fa !important;
+    color: #bfdbfe !important;
+}
+
+[data-pm-theme="dark"] .pm-filter-pill {
+    background: #162032;
+    border-color: #334155;
+    color: #94a3b8;
+}
+[data-pm-theme="dark"] .pm-filter-pill:hover {
+    background: #273548;
+    color: #f1f5f9;
+}
+[data-pm-theme="dark"] .pm-filter-pill.pm-filter-active {
+    background: #2563eb;
+    border-color: #3b82f6;
+    color: #ffffff;
+}
+
+[data-pm-theme="dark"] .pm-bulk-bar,
+[data-pm-theme="dark"] .pm-onboarding-card {
+    background: rgba(30, 58, 138, 0.35) !important;
+    border-color: #1d4ed8 !important;
+    color: #dbeafe !important;
+}
+
+[data-pm-theme="dark"] .pm-disabled-banner {
+    background: rgba(180, 83, 9, 0.22);
+    border-color: #b45309;
+    color: #fde68a;
+}
+
+[data-pm-theme="dark"] .pm-bulk-badge {
+    color: #93c5fd;
+}
+
+[data-pm-theme="dark"] .pm-slider {
+    background-color: #334155;
+    border-color: #475569;
+}
+
+/* 暗夜下修正内联亮色背景区块与文本，防止白块刺眼 */
+[data-pm-theme="dark"] .pm-modal-header,
+[data-pm-theme="dark"] .pm-modal-footer {
+    border-color: #334155 !important;
+}
+
+[data-pm-theme="dark"] .pm-modal-card [style*="color: #0f172a"],
+[data-pm-theme="dark"] .pm-panel-body [style*="color: #0f172a"],
+[data-pm-theme="dark"] .pm-modal-card [style*="color: #1e293b"],
+[data-pm-theme="dark"] .pm-panel-body [style*="color: #1e293b"],
+[data-pm-theme="dark"] .pm-modal-card [style*="color: #334155"],
+[data-pm-theme="dark"] .pm-panel-body [style*="color: #334155"] {
+    color: #e2e8f0 !important;
+}
+
+[data-pm-theme="dark"] .pm-modal-card [style*="color: #475569"],
+[data-pm-theme="dark"] .pm-panel-body [style*="color: #475569"],
+[data-pm-theme="dark"] .pm-modal-card [style*="color: #64748b"],
+[data-pm-theme="dark"] .pm-panel-body [style*="color: #64748b"] {
+    color: #94a3b8 !important;
+}
+
+[data-pm-theme="dark"] .pm-modal-card [style*="background: #f8fafc"],
+[data-pm-theme="dark"] .pm-panel-body [style*="background: #f8fafc"],
+[data-pm-theme="dark"] .pm-modal-card [style*="background: #ffffff"],
+[data-pm-theme="dark"] .pm-panel-body [style*="background: #ffffff"],
+[data-pm-theme="dark"] .pm-modal-card [style*="background: #fff"],
+[data-pm-theme="dark"] .pm-panel-body [style*="background: #fff"],
+[data-pm-theme="dark"] .pm-modal-card [style*="background: #fafafa"],
+[data-pm-theme="dark"] .pm-panel-body [style*="background: #fafafa"] {
+    background: #162032 !important;
+    border-color: #334155 !important;
+}
+
+[data-pm-theme="dark"] .pm-trace-legend-branch {
+    color: #c4b5fd !important;
+}
+
+[data-pm-theme="dark"] .pm-trace-legend-causal {
+    color: #60a5fa !important;
+}
+
+[data-pm-theme="dark"] #pm-trace-svg-wrap svg {
+    background: #0b1220 !important;
+}
+
+[data-pm-theme="dark"] .pm-channel-banner {
+    border-color: #334155 !important;
+}
+
+[data-pm-theme="dark"] .pm-modal-card svg {
+    filter: brightness(0.95);
+}
+
+[data-pm-theme="dark"] .pm-floating-bubble {
+    background: #1e293b !important;
+    color: #60a5fa !important;
+    border-color: #3b82f6 !important;
+}
+
+/* 暗夜语义药丸高对比调整 */
+[data-pm-theme="dark"] .pm-chip-pinned { background: rgba(217, 119, 6, 0.22); color: #fcd34d; border-color: rgba(217, 119, 6, 0.45); }
+[data-pm-theme="dark"] .pm-chip-triggered { background: rgba(5, 150, 105, 0.22); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.45); }
+[data-pm-theme="dark"] .pm-chip-archived { background: rgba(100, 116, 139, 0.25); color: #cbd5e1; border-color: #475569; }
+[data-pm-theme="dark"] .pm-chip-dormant { background: rgba(99, 102, 241, 0.22); color: #c7d2fe; border-color: rgba(129, 140, 248, 0.45); }
+[data-pm-theme="dark"] .pm-type-fact { background: #273548; color: #e2e8f0; border-color: #475569; }
+[data-pm-theme="dark"] .pm-type-statement { background: rgba(37, 99, 235, 0.22); color: #93c5fd; border-color: rgba(59, 130, 246, 0.45); }
+[data-pm-theme="dark"] .pm-type-inference { background: rgba(126, 34, 206, 0.22); color: #d8b4fe; border-color: rgba(168, 85, 247, 0.45); }
+[data-pm-theme="dark"] .pm-type-todo { background: rgba(217, 119, 6, 0.22); color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); }
+[data-pm-theme="dark"] .pm-scope-char { background: rgba(190, 24, 93, 0.22); color: #f9a8d4; border-color: rgba(236, 72, 153, 0.45); }
+[data-pm-theme="dark"] .pm-scope-shared { background: rgba(37, 99, 235, 0.22); color: #93c5fd; border-color: rgba(59, 130, 246, 0.45); }
+[data-pm-theme="dark"] .pm-scope-world { background: rgba(13, 148, 136, 0.22); color: #5eead4; border-color: rgba(20, 184, 166, 0.45); }
+[data-pm-theme="dark"] .pm-witness-unseen { background: rgba(217, 119, 6, 0.22); color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); }
 
 

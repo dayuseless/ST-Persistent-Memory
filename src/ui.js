@@ -8,10 +8,10 @@
  * - src/ui/modal-*.js: 世界书 / 高级设置 / 透视镜 / 血缘与历史切片模态框
  */
 
-import { MODULE_NAME } from './config.js';
-import { getState, getSettings, onStateChange, getMemoryLineage } from './state.js';
+import { MODULE_NAME, UI_THEMES } from './config.js';
+import { getState, getSettings, updateSettings, saveSettingsImmediately, onStateChange, getMemoryLineage } from './state.js';
 import { triggerAsyncDigest } from './extractor.js';
-import { API_PRESETS, GAMEPLAY_PRESETS, applyGameplayPreset, getContext, escapeHtml, restoreRecommendedDefaults } from './ui/common.js';
+import { API_PRESETS, GAMEPLAY_PRESETS, applyGameplayPreset, getContext, escapeHtml, restoreRecommendedDefaults, syncAllUiThemes, resolveEffectiveUiTheme } from './ui/common.js';
 import { renderMemoryCard } from './ui/cards.js';
 import { showPromoteLoreModal, showAdvancedSettingsModal, showInjectionInspectorModal, showMemoryLineageModal, showHistoricalSliceModal, showGenerationTraceModal } from './ui/modal.js';
 import { getLastInjectionSnapshot } from './injector.js';
@@ -45,6 +45,7 @@ let currentTab = 'memories'; // 'memories' | 'scene' | 'settings'
  */
 function initUI() {
     createPanelDOM();
+    syncAllUiThemes();
     createFloatingButton(() => togglePanel());
     createNativeExtensionDrawer((show) => togglePanel(show), () => renderPanelContent());
     registerExtensionsMenuEntry((show) => togglePanel(show));
@@ -56,6 +57,7 @@ function initUI() {
         createFloatingButton(() => togglePanel());
         createNativeExtensionDrawer((show) => togglePanel(show), () => renderPanelContent());
         registerExtensionsMenuEntry((show) => togglePanel(show));
+        syncAllUiThemes();
         renderStatusBar();
         registerSceneMacros();
     };
@@ -117,16 +119,17 @@ function createPanelDOM() {
         <div class="pm-panel-header">
             <div class="pm-title-group">
                 <i class="fa-solid fa-brain pm-title-icon"></i>
-                <span class="pm-title-text">持续记忆控制台</span>
+                <span class="pm-title-text">持续记忆</span>
                 <div class="pm-header-stats" id="pm-header-badges">
                     <!-- 动态状态徽标 -->
                 </div>
             </div>
             <div class="pm-header-actions">
-                <button id="pm-open-trace-btn" class="pm-btn-icon" title="生成痕迹追踪图谱 (查看每轮生成注入、分叉、提炼通道与记忆因果)"><i class="fa-solid fa-diagram-project"></i></button>
-                <button id="pm-open-inspector-btn" class="pm-btn-icon" title="即时注入透视镜 (查看当前轮次实际注入给 AI 的完整提示词与记忆得分)"><i class="fa-solid fa-eye"></i></button>
-                <button id="pm-manual-digest-btn" class="pm-btn-icon" title="立即触发后台提炼"><i class="fa-solid fa-bolt"></i></button>
-                <button id="pm-close-btn" class="pm-btn-icon" title="关闭"><i class="fa-solid fa-xmark"></i></button>
+                <button id="pm-open-trace-btn" class="pm-btn-icon pm-header-pill-btn" title="生成痕迹追踪图谱 (查看每轮生成注入、分叉、提炼通道与记忆因果)"><i class="fa-solid fa-diagram-project"></i><span class="pm-btn-label">图谱</span></button>
+                <button id="pm-open-inspector-btn" class="pm-btn-icon pm-header-pill-btn" title="即时注入透视镜 (查看当前轮次实际注入给 AI 的完整提示词与记忆得分)"><i class="fa-solid fa-eye"></i><span class="pm-btn-label">透视</span></button>
+                <button id="pm-manual-digest-btn" class="pm-btn-icon pm-header-pill-btn" title="立即触发后台提炼"><i class="fa-solid fa-bolt"></i><span class="pm-btn-label">提炼</span></button>
+                <button id="pm-theme-toggle-btn" class="pm-btn-icon" title="切换界面外观：自动跟随 / 浅色 / 暗夜"><i class="fa-solid fa-circle-half-stroke"></i></button>
+                <button id="pm-close-btn" class="pm-btn-icon" title="关闭 (Esc)"><i class="fa-solid fa-xmark"></i></button>
             </div>
         </div>
         <div class="pm-tab-bar" id="pm-tab-bar">
@@ -163,13 +166,61 @@ function createPanelDOM() {
         }
     });
 
+    const syncThemeButtonVisual = () => {
+        const btn = panelEl?.querySelector('#pm-theme-toggle-btn');
+        if (!btn) return;
+        const pref = getSettings()?.uiTheme || UI_THEMES.AUTO;
+        const effective = resolveEffectiveUiTheme(pref, D);
+        const iconEl = btn.querySelector('i');
+        if (iconEl) {
+            iconEl.className = pref === UI_THEMES.DARK
+                ? 'fa-solid fa-moon'
+                : (pref === UI_THEMES.LIGHT ? 'fa-solid fa-sun' : 'fa-solid fa-circle-half-stroke');
+        }
+        const label = pref === UI_THEMES.AUTO ? `自动跟随 (${effective === 'dark' ? '暗夜' : '浅色'})` : (pref === UI_THEMES.DARK ? '暗夜' : '浅色');
+        btn.title = `界面外观：${label}（点击切换）`;
+    };
+
     panelEl.querySelector('#pm-open-trace-btn')?.addEventListener('click', () => {
         showGenerationTraceModal();
     });
     panelEl.querySelector('#pm-open-inspector-btn')?.addEventListener('click', () => {
         showInjectionInspectorModal();
     });
+    panelEl.querySelector('#pm-theme-toggle-btn')?.addEventListener('click', () => {
+        const order = [UI_THEMES.AUTO, UI_THEMES.LIGHT, UI_THEMES.DARK];
+        const cur = getSettings()?.uiTheme || UI_THEMES.AUTO;
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        updateSettings({ uiTheme: next });
+        saveSettingsImmediately();
+        const effective = syncAllUiThemes(next, D);
+        syncThemeButtonVisual();
+        renderPanelContent();
+        renderNativeDrawerContent((show) => togglePanel(show), () => renderPanelContent());
+        const nameMap = { auto: `自动跟随 (${effective === 'dark' ? '暗夜' : '浅色'})`, light: '浅色', dark: '暗夜' };
+        window.toastr?.info?.(`界面外观已切换为：${nameMap[next] || next}`, '持续记忆');
+    });
     panelEl.querySelector('#pm-close-btn')?.addEventListener('click', () => togglePanel(false));
+
+    if (!D.__pmEscBound) {
+        D.__pmEscBound = true;
+        D.addEventListener('keydown', (ke) => {
+            if (ke.key !== 'Escape') return;
+            const activeEl = D.activeElement;
+            if (activeEl && activeEl.closest?.('.pm-status-inline-input, .pm-card-edit-box')) return;
+            const modals = D.querySelectorAll?.('.pm-modal-backdrop');
+            if (modals && modals.length > 0) {
+                modals[modals.length - 1].remove();
+                return;
+            }
+            if (panelEl && panelEl.classList.contains('pm-show')) {
+                togglePanel(false);
+            }
+        });
+    }
+
+    syncAllUiThemes(null, D);
+    syncThemeButtonVisual();
     panelEl.querySelector('#pm-manual-digest-btn')?.addEventListener('click', async () => {
         const btn = panelEl.querySelector('#pm-manual-digest-btn');
         btn.classList.add('pm-spinning');
@@ -200,6 +251,7 @@ function togglePanel(show) {
     const bubble = D?.getElementById('pm-floating-bubble');
 
     if (shouldShow) {
+        syncAllUiThemes(null, D);
         panelEl.classList.add('pm-show');
         renderPanelContent();
         if (bubble) wakeBubble(bubble);
@@ -217,6 +269,20 @@ function renderPanelContent() {
     if (!body) return;
 
     try {
+        syncAllUiThemes();
+        const themeBtn = panelEl?.querySelector('#pm-theme-toggle-btn');
+        if (themeBtn) {
+            const pref = getSettings()?.uiTheme || UI_THEMES.AUTO;
+            const effective = resolveEffectiveUiTheme(pref);
+            const iconEl = themeBtn.querySelector('i');
+            if (iconEl) {
+                iconEl.className = pref === UI_THEMES.DARK
+                    ? 'fa-solid fa-moon'
+                    : (pref === UI_THEMES.LIGHT ? 'fa-solid fa-sun' : 'fa-solid fa-circle-half-stroke');
+            }
+            const label = pref === UI_THEMES.AUTO ? `自动跟随 (${effective === 'dark' ? '暗夜' : '浅色'})` : (pref === UI_THEMES.DARK ? '暗夜' : '浅色');
+            themeBtn.title = `界面外观：${label}（点击切换）`;
+        }
         const c = getContext();
         const state = getState();
         const settings = getSettings();

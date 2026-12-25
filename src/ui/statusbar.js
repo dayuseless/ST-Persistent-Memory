@@ -339,14 +339,20 @@ function ensureStatusBarStyles(doc) {
         @media (max-width: 768px) {
             #pm-scene-statusbar {
                 font-size: 11px;
-                padding: 4px 8px;
+                padding: 5px 8px;
             }
             .pm-status-line {
-                max-height: 48px;
+                max-height: 54px;
                 overflow-y: auto;
+                gap: 5px;
             }
             .pm-status-token.pm-token-field {
-                padding: 0 4px;
+                padding: 2px 7px;
+            }
+            .pm-status-btn {
+                min-width: 26px;
+                min-height: 26px;
+                padding: 4px 7px;
             }
         }
     `;
@@ -492,7 +498,10 @@ export function renderStatusBar() {
                     <button type="button" class="pm-status-btn pm-status-undo-btn" id="pm-status-undo-btn" title="撤回上一次场景快照 (时光机)">
                         <i class="fa-solid fa-rotate-left"></i>
                     </button>
-                    <button type="button" class="pm-status-btn pm-status-cycle-btn" id="pm-status-cycle-btn" title="一键切换玩法风格预设">
+                    <button type="button" class="pm-status-btn pm-status-cycle-btn" id="pm-status-cycle-btn" title="一键切换状态栏文本预设">
+                        <i class="fa-solid fa-sliders"></i>
+                    </button>
+                    <button type="button" class="pm-status-btn pm-status-theme-btn" id="pm-status-theme-btn" title="一键切换状态栏视觉皮肤">
                         <i class="fa-solid fa-palette"></i>
                     </button>
                 </div>
@@ -529,12 +538,14 @@ function bindStatusBarEvents(barEl, doc) {
         const res = rollbackScene();
         if (res && res.success) {
             renderStatusBar();
+            if (typeof window !== 'undefined') window.toastr?.success?.('已撤回至上一条场景快照', '持续记忆状态栏');
         } else {
+            if (typeof window !== 'undefined') window.toastr?.info?.(res?.message || '暂无历史快照可撤回', '持续记忆状态栏');
             console.log(`[${MODULE_NAME}] 时光机回滚: ${res?.message || '暂无历史快照'}`);
         }
     });
 
-    // 一键切换预设风格
+    // 一键切换状态栏文本预设
     barEl.querySelector('#pm-status-cycle-btn')?.addEventListener('click', (e) => {
         e.stopPropagation();
         const settings = getSettings();
@@ -547,6 +558,26 @@ function bindStatusBarEvents(barEl, doc) {
         updateSettings({ statusBarTemplate: nextPreset.template });
         saveSettingsImmediately();
         renderStatusBar();
+        if (typeof window !== 'undefined') window.toastr?.info?.(`状态栏预设已切换为：${nextPreset.name}`, '持续记忆状态栏');
+    });
+
+    // 一键切换状态栏视觉皮肤
+    barEl.querySelector('#pm-status-theme-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const themeList = [
+            { id: STATUS_BAR_THEMES.GLASS, name: '极光毛玻璃' },
+            { id: STATUS_BAR_THEMES.CYBER, name: '赛博霓虹' },
+            { id: STATUS_BAR_THEMES.PARCHMENT, name: '羊皮纸复古' },
+            { id: STATUS_BAR_THEMES.MINIMAL, name: '极简纯净' }
+        ];
+        const settings = getSettings();
+        const cur = settings.statusBarTheme || STATUS_BAR_THEMES.GLASS;
+        const curIdx = themeList.findIndex(t => t.id === cur);
+        const next = themeList[(curIdx + 1 + themeList.length) % themeList.length];
+        updateSettings({ statusBarTheme: next.id });
+        saveSettingsImmediately();
+        renderStatusBar();
+        if (typeof window !== 'undefined') window.toastr?.info?.(`状态栏皮肤已切换为：${next.name}`, '持续记忆状态栏');
     });
 
     // 行内即改 (In-line Quick Edit)
@@ -584,6 +615,9 @@ function bindStatusBarEvents(barEl, doc) {
                         updateScene({ in_scene_characters: arr });
                     } else {
                         updateScene({ [field]: newVal });
+                    }
+                    if (typeof window !== 'undefined') {
+                        window.toastr?.success?.(`已更新「${FIELD_LABELS[field] || field}」`, '持续记忆状态栏');
                     }
                 }
                 renderStatusBar();

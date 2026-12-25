@@ -8,6 +8,7 @@
 
 import { MEMORY_STATUS, MEMORY_LIFECYCLE } from '../config.js';
 import { getState, batchUpdate } from '../store.js';
+import { updateSettings, saveSettingsImmediately } from '../settings.js';
 import { addMemory, updateMemory, deleteMemory, purgeArchivedMemories, cycleMemoryStatus, cycleMemoryType } from '../memory-ops.js';
 import { getContextParticipants } from '../acl.js';
 import { getActiveWorldBookInfo, syncMemoryDeltaToWorldInfo, promoteMemoryToWorldInfo } from '../lorebook.js';
@@ -27,6 +28,7 @@ import { triggerAsyncDigest } from '../extractor.js';
 let memoryFilter = 'active'; // 'active' | 'dormant' | 'archived' | 'all'
 let lorebookFilter = '';     // '' (全部) | '__unlinked__' (未关联) | '<entry_name>'
 let memorySearchQuery = '';  // 实时搜索过滤关键字
+let isQuickAddOpen = false;  // 手动新增表单默认折叠减负
 const selectedMemoryIds = new Set(); // 批量操作选中的记忆 ID 集合
 
 const isTerminal = m => m.lifecycle && m.lifecycle !== MEMORY_LIFECYCLE.ACTIVE;
@@ -90,11 +92,41 @@ export function renderMemoriesTab({ c, state, settings }) {
 
     const currentFloor = Array.isArray(c?.chat) ? c.chat.length : (state.last_floor || 0);
     const isAllSelected = filteredMemories.length > 0 && filteredMemories.every(m => selectedMemoryIds.has(m.id));
-    const memCardsHtml = filteredMemories.length > 0
-        ? filteredMemories.map(m => renderMemoryCard(m, selectedMemoryIds, currentFloor)).join('')
+    const emptyGuideHtml = (settings.enabled !== false && memories.length === 0 && !memorySearchQuery && !lorebookFilter && memoryFilter === 'active')
+        ? `<div class="pm-empty-onboarding">
+                <i class="fa-solid fa-sparkles" style="font-size: 22px; margin-bottom: 6px; display: block; color: #2563eb;"></i>
+                <div style="font-weight: 700; font-size: 13px; color: #0f172a;">记忆库还是空的</div>
+                <div style="font-size: 11px; margin-top: 4px; line-height: 1.45;">
+                    正常对话时将按节律自动沉淀；也可以点击下方按钮立即提炼或手记一条。<br>
+                    小技巧：聊天框支持 <code>/remember</code> 记事、<code>/trace</code> 看生成痕迹。
+                </div>
+                <div class="pm-empty-actions">
+                    <button type="button" id="pm-empty-digest-btn" class="pm-btn-primary" style="width: auto; padding: 5px 12px; font-size: 11px;">
+                        <i class="fa-solid fa-bolt"></i> 立即提炼本轮
+                    </button>
+                    <button type="button" id="pm-empty-add-btn" class="pm-btn-secondary" style="padding: 5px 12px; font-size: 11px;">
+                        <i class="fa-solid fa-plus"></i> 手动记一条
+                    </button>
+                </div>
+           </div>`
         : `<div class="pm-empty-hint"><i class="fa-solid fa-box-open" style="font-size: 24px; margin-bottom: 6px; display: block; opacity: 0.5;"></i>${memorySearchQuery ? `未找到包含 “${escapeHtml(memorySearchQuery)}” 的相关记忆` : (lorebookFilter ? `设定【${escapeHtml(lorebookFilter === '__unlinked__' ? '未关联' : lorebookFilter)}】下暂无匹配记忆` : (memoryFilter === 'dormant' ? '暂无沉睡休眠中的记忆' : (memoryFilter === 'archived' ? '暂无结项或历史归档记忆' : (memoryFilter === 'active' ? '暂无活跃记忆' : '记忆库暂无条目'))))}</div>`;
 
+    const memCardsHtml = filteredMemories.length > 0
+        ? filteredMemories.map(m => renderMemoryCard(m, selectedMemoryIds, currentFloor)).join('')
+        : emptyGuideHtml;
+
     return `
+        ${settings.enabled === false ? `
+        <div class="pm-disabled-banner" id="pm-disabled-banner">
+            <div class="pm-disabled-banner-text">
+                <i class="fa-solid fa-circle-pause"></i>
+                <span><b>持续记忆当前已暂停</b> · 开启后将自动记录现场与关键记忆</span>
+            </div>
+            <button type="button" id="pm-btn-quick-enable" class="pm-btn-primary" style="width: auto; padding: 4px 10px; font-size: 11px; flex-shrink: 0;">
+                <i class="fa-solid fa-power-off"></i> 立即启用
+            </button>
+        </div>` : ''}
+
         <!-- 统计数据横幅 (大号清晰数字) -->
         <div class="pm-stats-banner">
             <div class="pm-stat-box">
@@ -111,7 +143,7 @@ export function renderMemoriesTab({ c, state, settings }) {
             </div>
         </div>
 
-        ${renderChannelStatusBanner(getChannelObservabilitySnapshot({ c, state, settings }))}
+        ${renderChannelStatusBanner(getChannelObservabilitySnapshot({ c, state, settings }), { compactWhenHealthy: true })}
 
         <!-- P0 实时搜索框与批量管理条 -->
         <div class="pm-search-wrap pm-mb-8">
@@ -227,13 +259,23 @@ export function renderMemoriesTab({ c, state, settings }) {
             </div>
         </div>
 
-        <!-- 快捷添加面板 -->
+        <!-- 快捷添加面板 (默认折叠，按需展开) -->
+        ${!isQuickAddOpen ? `
+        <button type="button" id="pm-toggle-quick-add-btn" class="pm-quick-add-toggle">
+            <i class="fa-solid fa-plus"></i> 手动新增记忆条目
+        </button>
+        ` : `
         <div class="pm-quick-box">
-            <div class="pm-section-title pm-mb-8">
-                <i class="fa-solid fa-plus"></i> 手动新增记忆条目
+            <div class="pm-section-header" style="margin-bottom: 8px;">
+                <span class="pm-section-title">
+                    <i class="fa-solid fa-plus"></i> 手动新增记忆条目
+                </span>
+                <button type="button" id="pm-collapse-quick-add-btn" class="pm-btn-secondary" style="padding: 2px 8px; font-size: 11px;" title="收起新增表单">
+                    <i class="fa-solid fa-chevron-up"></i> 收起
+                </button>
             </div>
             <div class="pm-input-row">
-                <input type="text" id="pm-new-mem-content" class="pm-input" placeholder="输入一句话记忆 (例如: 两人曾约定明晚在白马寺汇合)">
+                <input type="text" id="pm-new-mem-content" class="pm-input" maxlength="400" placeholder="输入一句话记忆，按 Enter 快速录入 (上限 400 字)">
             </div>
             <div class="pm-grid-2col pm-mb-8">
                 <div class="pm-input-row" style="margin-bottom: 0;">
@@ -272,6 +314,7 @@ export function renderMemoriesTab({ c, state, settings }) {
                 <i class="fa-solid fa-plus"></i> 录入到记忆库
             </button>
         </div>
+        `}
     `;
 }
 
@@ -285,6 +328,61 @@ export function bindMemoriesTabEvents(container, { onRefresh, onRefreshDrawer } 
     const refreshDrawer = () => {
         if (typeof onRefreshDrawer === 'function') onRefreshDrawer();
     };
+
+    // 未开启时一键启用
+    container.querySelector('#pm-btn-quick-enable')?.addEventListener('click', () => {
+        updateSettings({ enabled: true });
+        saveSettingsImmediately();
+        const nativeToggle = document.getElementById('pm-setting-enabled');
+        if (nativeToggle) nativeToggle.checked = true;
+        window.toastr?.success?.('持续记忆系统已启用！', '持续记忆');
+        refresh();
+        refreshDrawer();
+    });
+
+    // 零状态一键提炼 / 打开新增表单
+    container.querySelector('#pm-empty-digest-btn')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 提炼中...';
+        }
+        try {
+            const res = await triggerAsyncDigest(true);
+            if (res?.success) {
+                window.toastr?.success?.(res.summary || '提炼完成', '持续记忆');
+            } else {
+                window.toastr?.warning?.(res?.error || '本轮未提取到新记忆', '持续记忆');
+            }
+        } finally {
+            refresh();
+            refreshDrawer();
+        }
+    });
+
+    container.querySelector('#pm-empty-add-btn')?.addEventListener('click', () => {
+        isQuickAddOpen = true;
+        refresh();
+        setTimeout(() => document.getElementById('pm-new-mem-content')?.focus(), 0);
+    });
+
+    // 快捷新增表单展开/收起
+    container.querySelector('#pm-toggle-quick-add-btn')?.addEventListener('click', () => {
+        isQuickAddOpen = true;
+        refresh();
+        setTimeout(() => document.getElementById('pm-new-mem-content')?.focus(), 0);
+    });
+    container.querySelector('#pm-collapse-quick-add-btn')?.addEventListener('click', () => {
+        isQuickAddOpen = false;
+        refresh();
+    });
+
+    container.querySelector('#pm-new-mem-content')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            container.querySelector('#pm-add-mem-btn')?.click();
+        }
+    });
 
     // 点击估算 Token 横幅打开即时注入透视镜
     container.querySelector('#pm-stat-token-inspect')?.addEventListener('click', () => {
@@ -300,7 +398,7 @@ export function bindMemoriesTabEvents(container, { onRefresh, onRefreshDrawer } 
         const targetInput = container.querySelector('#pm-new-mem-target');
         const loreInput = container.querySelector('#pm-new-mem-lorebook');
 
-        const content = (contentInput?.value || '').trim().slice(0, 150);
+        const content = (contentInput?.value || '').trim().slice(0, 400);
         if (!content) return;
 
         const type = typeSelect?.value || 'fact';
@@ -355,6 +453,16 @@ export function bindMemoriesTabEvents(container, { onRefresh, onRefreshDrawer } 
         card.querySelector('[data-action="cycle-type"]')?.addEventListener('click', () => {
             cycleMemoryType(id);
         });
+        card.querySelector('[data-action="toggle-witness"]')?.addEventListener('click', () => {
+            const memObj = getState().memories.find(m => m.id === id);
+            if (!memObj) return;
+            const nextWitness = memObj.witness === false ? true : false;
+            updateMemory(id, { witness: nextWitness });
+            window.toastr?.success?.(
+                nextWitness ? '已标记为主角亲历，将参与正常提示词注入' : '已标记为未亲历（仅留档，不注入）',
+                '持续记忆'
+            );
+        });
         card.querySelector('[data-action="delete"]')?.addEventListener('click', () => {
             deleteMemory(id);
         });
@@ -365,6 +473,13 @@ export function bindMemoriesTabEvents(container, { onRefresh, onRefreshDrawer } 
         const editBox = card.querySelector('[data-role="edit-box"]');
         const editContentInput = card.querySelector('.pm-edit-content-input');
         const editKeysInput = card.querySelector('.pm-edit-keys-input');
+        const editCharCountEl = card.querySelector('.pm-edit-char-count');
+
+        editContentInput?.addEventListener('input', (e) => {
+            if (editCharCountEl) {
+                editCharCountEl.textContent = `${e.target.value.length} / 400`;
+            }
+        });
 
         card.querySelector('[data-action="edit"]')?.addEventListener('click', () => {
             if (editBox) {
@@ -402,11 +517,14 @@ export function bindMemoriesTabEvents(container, { onRefresh, onRefreshDrawer } 
                 .filter(k => k.length >= 2 && k.length <= 15)
                 .slice(0, 5);
             const newLore = card.querySelector('.pm-edit-lore-input')?.value?.trim() || '';
+            const witnessRaw = card.querySelector('.pm-edit-witness-select')?.value;
+            const witnessVal = witnessRaw === 'true' ? true : (witnessRaw === 'false' ? false : null);
 
             const memObj = getState().memories.find(m => m.id === id);
             const updated = updateMemory(id, {
                 content: newContent,
                 trigger_keys: newKeys,
+                witness: witnessVal,
                 lorebook_ref: newLore ? { ...memObj?.lorebook_ref, entry_name: newLore,
                     entry_uid: newLore === memObj?.lorebook_ref?.entry_name ? memObj.lorebook_ref.entry_uid : null } : null
             });

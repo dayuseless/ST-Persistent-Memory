@@ -6,7 +6,7 @@
  */
 
 import { getLastInjectionSnapshot } from '../injector.js';
-import { escapeHtml } from './common.js';
+import { escapeHtml, getEffectiveUiTheme } from './common.js';
 
 /**
  * 弹出即时注入透视镜模态对话框 (Live Injection Inspector)
@@ -42,7 +42,7 @@ export function showInjectionInspectorModal(customSnapshot = null) {
     const suppressedMemories = Array.isArray(snapshot.suppressedMemories) ? snapshot.suppressedMemories : [];
 
     const modalHtml = `
-        <div class="pm-modal-backdrop" id="pm-injection-inspector-modal">
+        <div class="pm-modal-backdrop" id="pm-injection-inspector-modal" data-pm-theme="${getEffectiveUiTheme()}">
             <div class="pm-modal-card" style="width: 95%; max-width: 740px; max-height: 90vh; display: flex; flex-direction: column; padding: 16px 20px; box-sizing: border-box; background: #ffffff; border-radius: 10px; border: 1px solid #cbd5e1; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.25);">
                 <!-- 头部 -->
                 <div class="pm-modal-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;">

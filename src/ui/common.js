@@ -10,8 +10,153 @@
  * @version 0.2.1
  */
 
-import { DEFAULT_SETTINGS } from '../config.js';
+import { DEFAULT_SETTINGS, UI_THEMES } from '../config.js';
 import { getSettings, updateSettings, saveSettingsImmediately } from '../state.js';
+
+/**
+ * 解析 CSS 颜色字符串为相对亮度 [0, 1]（透明/不可解析返回 null）
+ * @param {string} colorStr
+ * @returns {number|null}
+ */
+export function parseCssColorLuminance(colorStr) {
+    if (!colorStr || typeof colorStr !== 'string') return null;
+    const raw = colorStr.trim().toLowerCase();
+    if (!raw || raw === 'transparent' || raw === 'none' || raw === 'inherit' || raw === 'initial') {
+        return null;
+    }
+    if (raw === 'black') return 0;
+    if (raw === 'white') return 1;
+
+    const toLum = (r, g, b) => Math.min(1, Math.max(0, Number(((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255).toFixed(4))));
+
+    const rgbMatch = raw.match(/^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
+    if (rgbMatch) {
+        if (rgbMatch[4] !== undefined) {
+            const alpha = rgbMatch[4].endsWith('%')
+                ? parseFloat(rgbMatch[4]) / 100
+                : parseFloat(rgbMatch[4]);
+            if (Number.isFinite(alpha) && alpha <= 0.02) return null;
+        }
+        const r = Math.min(255, Math.max(0, Number(rgbMatch[1])));
+        const g = Math.min(255, Math.max(0, Number(rgbMatch[2])));
+        const b = Math.min(255, Math.max(0, Number(rgbMatch[3])));
+        return toLum(r, g, b);
+    }
+
+    const hexMatch = raw.match(/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+    if (hexMatch) {
+        const hex = hexMatch[1];
+        let r; let g; let b;
+        if (hex.length <= 4) {
+            if (hex.length === 4 && parseInt(hex[3], 16) === 0) return null;
+            r = parseInt(hex[0], 16) * 17;
+            g = parseInt(hex[1], 16) * 17;
+            b = parseInt(hex[2], 16) * 17;
+        } else {
+            if (hex.length === 8 && parseInt(hex.slice(6, 8), 16) <= 5) return null;
+            r = parseInt(hex.slice(0, 2), 16);
+            g = parseInt(hex.slice(2, 4), 16);
+            b = parseInt(hex.slice(4, 6), 16);
+        }
+        return toLum(r, g, b);
+    }
+
+    return null;
+}
+
+/**
+ * 智能嗅探 SillyTavern 宿主当前是否为暗色主题
+ * @param {Document|null} [doc]
+ * @returns {boolean}
+ */
+export function detectHostDarkTheme(doc = (typeof document !== 'undefined' ? document : null)) {
+    try {
+        const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null);
+        const getStyle = typeof win?.getComputedStyle === 'function' ? win.getComputedStyle.bind(win) : null;
+
+        if (doc?.documentElement && getStyle) {
+            const rootStyle = getStyle(doc.documentElement);
+            // 1. 优先读取酒馆文字主色：浅字说明背景为深色，深字说明背景为浅色
+            const textLum = parseCssColorLuminance(rootStyle?.getPropertyValue?.('--SmartThemeBodyColor'));
+            if (textLum !== null) {
+                if (textLum > 0.55) return true;
+                if (textLum < 0.35) return false;
+            }
+            // 2. 次选背景/模糊底色变量
+            for (const cssVar of ['--SmartThemeBlurTintColor', '--SmartThemeChatTintColor']) {
+                const bgLum = parseCssColorLuminance(rootStyle?.getPropertyValue?.(cssVar));
+                if (bgLum !== null) {
+                    if (bgLum < 0.45) return true;
+                    if (bgLum > 0.55) return false;
+                }
+            }
+        }
+
+        if (doc?.body && getStyle) {
+            const bodyBgLum = parseCssColorLuminance(getStyle(doc.body)?.backgroundColor);
+            if (bodyBgLum !== null) {
+                if (bodyBgLum < 0.45) return true;
+                if (bodyBgLum > 0.55) return false;
+            }
+            const bodyColorLum = parseCssColorLuminance(getStyle(doc.body)?.color);
+            if (bodyColorLum !== null) {
+                if (bodyColorLum > 0.55) return true;
+                if (bodyColorLum < 0.35) return false;
+            }
+        }
+
+        if (doc?.body?.classList?.contains?.('dark') || doc?.documentElement?.getAttribute?.('data-theme') === 'dark') {
+            return true;
+        }
+        if (typeof win?.matchMedia === 'function') {
+            return Boolean(win.matchMedia('(prefers-color-scheme: dark)')?.matches);
+        }
+    } catch {}
+    return false;
+}
+
+/**
+ * 解析当前应呈现的有效界面主题 ('light' | 'dark')
+ */
+export function resolveEffectiveUiTheme(preference = UI_THEMES.AUTO, doc = (typeof document !== 'undefined' ? document : null)) {
+    if (preference === UI_THEMES.DARK) return 'dark';
+    if (preference === UI_THEMES.LIGHT) return 'light';
+    return detectHostDarkTheme(doc) ? 'dark' : 'light';
+}
+
+export function getEffectiveUiTheme(doc = (typeof document !== 'undefined' ? document : null)) {
+    const pref = getSettings()?.uiTheme || UI_THEMES.AUTO;
+    return resolveEffectiveUiTheme(pref, doc);
+}
+
+export function applyUiTheme(el, preference = null, doc = (typeof document !== 'undefined' ? document : null)) {
+    const effective = resolveEffectiveUiTheme(preference ?? (getSettings()?.uiTheme || UI_THEMES.AUTO), doc);
+    if (el && typeof el.setAttribute === 'function') {
+        el.setAttribute('data-pm-theme', effective);
+    }
+    return effective;
+}
+
+/**
+ * 将当前主题同步应用至所有持续记忆界面根容器与模态框
+ * @returns {'light'|'dark'}
+ */
+export function syncAllUiThemes(preference = null, doc = (typeof document !== 'undefined' ? document : null)) {
+    const effective = resolveEffectiveUiTheme(preference ?? (getSettings()?.uiTheme || UI_THEMES.AUTO), doc);
+    if (!doc) return effective;
+    for (const id of ['pm-drawer-panel', 'pm-native-container', 'pm-floating-bubble']) {
+        const el = doc.getElementById?.(id);
+        if (el && typeof el.setAttribute === 'function') {
+            el.setAttribute('data-pm-theme', effective);
+        }
+    }
+    doc.querySelectorAll?.('.pm-modal-backdrop')?.forEach(el => {
+        if (typeof el.setAttribute === 'function') {
+            el.setAttribute('data-pm-theme', effective);
+        }
+    });
+    return effective;
+}
 
 export const API_PRESETS = {
     deepseek: {

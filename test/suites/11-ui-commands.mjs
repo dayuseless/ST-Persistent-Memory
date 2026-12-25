@@ -1,7 +1,7 @@
 /**
  * 测试套件: ui —— 界面组件 / 指令 / 悬浮球 / 状态栏
  * 被测模块: src/ui.js + src/ui/* + src/commands.js
- * 覆盖用例: 15 项 —— T38, T101, T102, T113, T114, T115, T116, T125, T126, T131, T132, T133, T134, T181, T225
+ * 覆盖用例: 19 项 —— T38, T101, T102, T113, T114, T115, T116, T125, T126, T131, T132, T133, T134, T181, T225, T226, T227, T228, T229
  *
  * 说明: 用例尾部的数字是原矩阵中的执行序号，runner 按该序号全局升序执行，
  * 以保证拆分前后执行序列完全一致（用例之间共享宿主 mock 与状态缓存，
@@ -15,14 +15,16 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { default as assert } from 'assert';
 import { executeDigestCommand, executeForgetCommand, executeInspectCommand, executePresetCommand, executeRememberCommand, executeSceneCommand, parseCommandArgs, registerSlashCommands, SLASH_COMMAND_DEFINITIONS } from '../../src/commands.js';
-import { DEFAULT_SETTINGS, MEMORY_LIFECYCLE, MEMORY_STATUS, STATUS_BAR_DOCKS, STATUS_BAR_PRESETS, STATUS_BAR_THEMES } from '../../src/config.js';
+import { DEFAULT_SETTINGS, MEMORY_LIFECYCLE, MEMORY_STATUS, STATUS_BAR_DOCKS, STATUS_BAR_PRESETS, STATUS_BAR_THEMES, UI_THEMES } from '../../src/config.js';
 import { buildAndInjectMemoryPrompt, getLastInjectionSnapshot } from '../../src/injector.js';
 import { getGlobalApi } from '../../src/sdk.js';
 import { applyInactivitySleep, batchUpdate, clearStateCache, getSettings, getState, loadCurrentState, updateScene, updateSettings } from '../../src/state.js';
 import { API_PRESETS, importSillyTavernApiConfig, initUI, renderMemoryCard, renderAdmissionDiagnostics, resetBubblePosition, restoreRecommendedDefaults, showAdvancedSettingsModal, showInjectionInspectorModal, showPromoteLoreModal, togglePanel, applyGameplayPreset as uiApplyGameplayPreset, executePresetCommand as uiExecutePresetCommand, executeRememberCommand as uiExecuteRememberCommand, executeSceneCommand as uiExecuteSceneCommand, GAMEPLAY_PRESETS as uiGameplayPresets, getBubbleState as uiGetBubbleState, registerSlashCommands as uiRegisterSlashCommands, setBubbleState as uiSetBubbleState } from '../../src/ui.js';
 import { createFloatingButton as bubbleCreateFloatingButton, resetBubblePosition as bubbleResetBubblePosition, scheduleBubbleRest as bubbleScheduleRest, wakeBubble as bubbleWakeBubble, getBubbleState, setBubbleState } from '../../src/ui/bubble.js';
 import { renderMemoryCard as cardsRenderMemoryCard } from '../../src/ui/cards.js';
-import { applyGameplayPreset, API_PRESETS as commonApiPresets, estimateTokens as commonEstimateTokens, restoreRecommendedDefaults as commonRestoreDefaults, escapeHtml, GAMEPLAY_PRESETS } from '../../src/ui/common.js';
+import { applyGameplayPreset, API_PRESETS as commonApiPresets, estimateTokens as commonEstimateTokens, restoreRecommendedDefaults as commonRestoreDefaults, escapeHtml, GAMEPLAY_PRESETS, parseCssColorLuminance, detectHostDarkTheme, resolveEffectiveUiTheme } from '../../src/ui/common.js';
+import { renderChannelStatusBanner } from '../../src/ui/panel-diagnostics.js';
+import { renderMemoriesTab } from '../../src/ui/panel-memories.js';
 import { importSillyTavernApiConfig as drawerImportSillyTavernApiConfig } from '../../src/ui/drawer.js';
 import { showAdvancedSettingsModal as modalShowAdvancedModal, showInjectionInspectorModal as modalShowInjectionInspectorModal, showPromoteLoreModal as modalShowPromoteLoreModal, showSyncLoreModal as modalShowSyncLoreModal } from '../../src/ui/modal.js';
 import { dispatchSceneUpdate, formatSceneTemplate, registerSceneMacros, renderStatusBarHtml } from '../../src/ui/statusbar.js';
@@ -1689,3 +1691,114 @@ test('T225: 模态框堆叠层级严格高于 HUD 抽屉与悬浮球，且关闭
         updateSettings(origSettings);
     }
 }, 225);
+
+test('T226: 智能自适应主题系统 (parseCssColorLuminance / detectHostDarkTheme / resolveEffectiveUiTheme)', () => {
+    assert.strictEqual(DEFAULT_SETTINGS.uiTheme, UI_THEMES.AUTO);
+    assert.ok(parseCssColorLuminance('#000000') === 0);
+    assert.ok(parseCssColorLuminance('#ffffff') === 1);
+    assert.strictEqual(parseCssColorLuminance('rgba(0, 0, 0, 0)'), null, '全透明色不应参与亮度判定');
+    assert.ok(parseCssColorLuminance('rgb(226, 232, 240)') > 0.8);
+
+    const makeMockDoc = (vars = {}, bodyBg = '', bodyColor = '') => ({
+        documentElement: { getAttribute: () => null },
+        body: { style: {}, classList: { contains: () => false } },
+        defaultView: {
+            getComputedStyle: (el) => {
+                if (el === null) return null;
+                if (el.getAttribute) {
+                    return { getPropertyValue: (k) => vars[k] || '' };
+                }
+                return { backgroundColor: bodyBg, color: bodyColor };
+            }
+        }
+    });
+
+    const darkHostDoc = makeMockDoc({ '--SmartThemeBodyColor': '#e2e8f0', '--SmartThemeBlurTintColor': 'rgba(15, 23, 42, 0.8)' });
+    const lightHostDoc = makeMockDoc({ '--SmartThemeBodyColor': '#1e293b', '--SmartThemeBlurTintColor': 'rgba(255, 255, 255, 0.9)' });
+
+    assert.strictEqual(detectHostDarkTheme(darkHostDoc), true);
+    assert.strictEqual(detectHostDarkTheme(lightHostDoc), false);
+    assert.strictEqual(resolveEffectiveUiTheme(UI_THEMES.AUTO, darkHostDoc), 'dark');
+    assert.strictEqual(resolveEffectiveUiTheme(UI_THEMES.AUTO, lightHostDoc), 'light');
+    assert.strictEqual(resolveEffectiveUiTheme(UI_THEMES.LIGHT, darkHostDoc), 'light');
+    assert.strictEqual(resolveEffectiveUiTheme(UI_THEMES.DARK, lightHostDoc), 'dark');
+}, 226);
+
+test('T227: 记忆卡片渲染升级 (400 字上限、实时计数、witness=false 徽章与 XSS 防护)', () => {
+    const htmlUnseen = renderMemoryCard({
+        id: 'mem_u1',
+        content: '敌人秘密藏在密室 <img src=x onerror=alert(1)>',
+        type: 'fact',
+        scope: 'world',
+        status: 'triggered',
+        lifecycle: 'active',
+        witness: false,
+        floor: 12,
+        trigger_keys: ['密室']
+    });
+
+    assert.ok(htmlUnseen.includes('maxlength="400"'), '行内编辑框上限必须放宽至 400 字');
+    assert.ok(htmlUnseen.includes('pm-edit-char-count'), '必须包含实时字数统计元素');
+    assert.ok(htmlUnseen.includes('pm-edit-witness-select'), '行内编辑框必须支持调整 witness 亲历状态');
+    assert.ok(htmlUnseen.includes('pm-witness-unseen') && htmlUnseen.includes('data-action="toggle-witness"'), 'witness=false 必须渲染可点击未亲历徽章');
+    assert.ok(htmlUnseen.includes('第12轮'), '应展示轻量发生轮次徽标');
+    assert.ok(!htmlUnseen.includes('<img src=x'), 'XSS 内容必须转义');
+
+    const htmlSeen = renderMemoryCard({
+        id: 'mem_s1',
+        content: '普通亲历记忆',
+        type: 'fact',
+        scope: 'world',
+        status: 'triggered',
+        lifecycle: 'active',
+        witness: true
+    });
+    assert.ok(!htmlSeen.includes('pm-witness-unseen'), 'witness=true 时不应显示未亲历徽章');
+}, 227);
+
+test('T228: 记忆流减负与引导 (紧凑通道条、暂停一键启用条、零状态引导与默认折叠新增表单)', () => {
+    const compactCalm = renderChannelStatusBanner({
+        overallHealth: 'healthy',
+        digest: { status: 'healthy', providerLabel: '酒馆原生 (generateRaw)', lastTraceId: 'tr_1' },
+        embedding: { status: 'healthy', providerLabel: '内置本地向量 (256D)' }
+    }, { compactWhenHealthy: true });
+    assert.ok(compactCalm.includes('pm-channel-compact'), '健康态 compactWhenHealthy=true 应收敛为单行条');
+
+    const expandedDegraded = renderChannelStatusBanner({
+        overallHealth: 'degraded',
+        digest: { status: 'degraded', providerLabel: '酒馆原生 (generateRaw)', fallbackReason: '降级原因', canRetry: true, lastTraceId: 'tr_2' },
+        embedding: { status: 'healthy', providerLabel: '内置本地向量 (256D)' }
+    }, { compactWhenHealthy: true });
+    assert.ok(!expandedDegraded.includes('pm-channel-compact'), '降级/异常态即使在记忆流也必须完整展开并展示重试按钮');
+    assert.ok(expandedDegraded.includes('pm-btn-retry-digest'));
+
+    const disabledHtml = renderMemoriesTab({
+        c: { chat: [] },
+        state: { memories: [] },
+        settings: { ...DEFAULT_SETTINGS, enabled: false }
+    });
+    assert.ok(disabledHtml.includes('id="pm-disabled-banner"') && disabledHtml.includes('id="pm-btn-quick-enable"'), '总开关关闭时必须在顶部提供一键启用条');
+    assert.ok(disabledHtml.includes('id="pm-toggle-quick-add-btn"') && !disabledHtml.includes('id="pm-add-mem-btn"'), '手动新增表单默认应折叠以减少首屏视觉噪音');
+
+    const emptyEnabledHtml = renderMemoriesTab({
+        c: { chat: [] },
+        state: { memories: [] },
+        settings: { ...DEFAULT_SETTINGS, enabled: true }
+    });
+    assert.ok(emptyEnabledHtml.includes('pm-empty-onboarding') && emptyEnabledHtml.includes('pm-empty-digest-btn'), '启用且空库时应提供可执行新手引导');
+}, 228);
+
+test('T229: HUD 顶栏标签、暗夜模式 CSS 变量与状态栏皮肤快捷键契约', () => {
+    const currentFile = fileURLToPath(import.meta.url);
+    const rootDir = path.resolve(path.dirname(currentFile), '../../');
+    const css = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
+    const uiJs = fs.readFileSync(path.join(rootDir, 'src/ui.js'), 'utf8');
+    const statusbarJs = fs.readFileSync(path.join(rootDir, 'src/ui/statusbar.js'), 'utf8');
+    const traceModalJs = fs.readFileSync(path.join(rootDir, 'src/ui/modal-trace.js'), 'utf8');
+
+    assert.ok(css.includes('[data-pm-theme="dark"]'), 'style.css 必须包含暗夜深色模式规则');
+    assert.ok(uiJs.includes('pm-theme-toggle-btn') && uiJs.includes('图谱') && uiJs.includes('透视') && uiJs.includes('提炼'), 'HUD 顶栏必须包含图谱/透视/提炼短字标签与主题切换按钮');
+    assert.ok(uiJs.includes('__pmEscBound'), 'ui.js 必须注册去重的 Esc 关闭快捷键');
+    assert.ok(statusbarJs.includes('pm-status-theme-btn'), '状态栏必须包含皮肤切换按钮');
+    assert.ok(!traceModalJs.includes("zIndex = '9999999'"), 'modal-trace.js 不应硬编码 9999999 覆盖 CSS 堆叠层级');
+}, 229);

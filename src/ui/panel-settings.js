@@ -11,7 +11,7 @@ import { testCustomApiConnection, runDualTrackDiagnostics } from '../api.js';
 import { getChannelObservabilitySnapshot } from '../channel-status.js';
 import { triggerAsyncDigest } from '../extractor.js';
 import { watchSession } from '../session.js';
-import { GAMEPLAY_PRESETS, applyApiPreset, applyGameplayPreset, getContext, escapeHtml, restoreRecommendedDefaults } from './common.js';
+import { GAMEPLAY_PRESETS, applyApiPreset, applyGameplayPreset, getContext, escapeHtml, restoreRecommendedDefaults, syncAllUiThemes, resolveEffectiveUiTheme } from './common.js';
 import { resetBubblePosition, resolveHostWindow, wakeBubble, scheduleBubbleRest } from './bubble.js';
 import { importSillyTavernApiConfig } from './drawer.js';
 import { showAdvancedSettingsModal } from './modal-settings.js';
@@ -36,30 +36,39 @@ export function renderSettingsTab({ settings }) {
                     </div>
                 </label>
             </div>
-            <div class="flex-container alignitemscenter wide100p" style="justify-content: space-between; padding-top: 8px; border-top: 1px solid #e2e8f0;">
-                <label class="pm-switch-wrapper flex1">
-                    <span style="color: #475569; font-size: 12px; font-weight: 600;">
-                        <i class="fa-solid fa-circle-dot" style="color: #2563eb;"></i> 屏幕快捷悬浮球 (关后可从右侧抽屉打开)
-                    </span>
-                    <div class="pm-switch">
-                        <input type="checkbox" id="pm-setting-hud-bubble" ${settings.showFloatingBubble !== false ? 'checked' : ''}>
-                        <span class="pm-slider"></span>
-                    </div>
+            <div class="pm-switch-wrapper wide100p" style="padding-top: 8px; border-top: 1px solid #e2e8f0;">
+                <div style="color: #475569; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <i class="fa-solid fa-circle-dot" style="color: #2563eb;"></i>
+                    <span>屏幕快捷悬浮球 (关后可从右侧抽屉打开)</span>
+                    <button type="button" id="pm-reset-bubble-btn" class="pm-btn-test" style="padding: 1px 7px; font-size: 10px;" title="重置悬浮球到初始屏幕位置">
+                        <i class="fa-solid fa-arrows-rotate"></i> 重置位置
+                    </button>
+                </div>
+                <label class="pm-switch">
+                    <input type="checkbox" id="pm-setting-hud-bubble" ${settings.showFloatingBubble !== false ? 'checked' : ''}>
+                    <span class="pm-slider"></span>
                 </label>
-                <button id="pm-reset-bubble-btn" class="pm-btn-test" style="margin-left: 8px; padding: 3px 8px; font-size: 11px;" title="重置悬浮球到初始屏幕位置">
-                    <i class="fa-solid fa-arrows-rotate"></i> 重置位置
-                </button>
             </div>
             <div class="flex-container alignitemscenter wide100p" style="justify-content: space-between; padding-top: 6px; border-top: 1px dashed #e2e8f0; margin-top: 6px;">
                 <label class="pm-switch-wrapper flex1">
                     <span style="color: #475569; font-size: 12px; font-weight: 600;">
-                        <i class="fa-solid fa-arrows-left-right-to-line" style="color: #10b981;"></i> 边缘吸附与静止半隐藏 (闲置时像小猫之神自动缩进侧边)
+                        <i class="fa-solid fa-arrows-left-right-to-line" style="color: #10b981;"></i> 边缘吸附与静止半隐藏 (闲置时自动缩进侧边)
                     </span>
                     <div class="pm-switch">
                         <input type="checkbox" id="pm-setting-hud-autodock" ${settings.bubbleAutoDock !== false ? 'checked' : ''}>
                         <span class="pm-slider"></span>
                     </div>
                 </label>
+            </div>
+            <div class="flex-container alignitemscenter wide100p" style="justify-content: space-between; padding-top: 8px; border-top: 1px dashed #e2e8f0; margin-top: 6px; gap: 8px; flex-wrap: wrap;">
+                <span style="color: #475569; font-size: 12px; font-weight: 600;">
+                    <i class="fa-solid fa-circle-half-stroke" style="color: #6366f1;"></i> 界面外观主题
+                </span>
+                <div class="pm-theme-seg" role="group" aria-label="界面外观主题">
+                    <button type="button" class="pm-theme-seg-btn ${(settings.uiTheme || 'auto') === 'auto' ? 'pm-theme-active' : ''}" data-ui-theme="auto" title="自动检测酒馆当前深浅色主题">自动跟随</button>
+                    <button type="button" class="pm-theme-seg-btn ${settings.uiTheme === 'light' ? 'pm-theme-active' : ''}" data-ui-theme="light">浅色</button>
+                    <button type="button" class="pm-theme-seg-btn ${settings.uiTheme === 'dark' ? 'pm-theme-active' : ''}" data-ui-theme="dark">暗夜</button>
+                </div>
             </div>
         </div>
 
@@ -279,6 +288,21 @@ export function bindSettingsTabEvents(container, { onRefresh, onRefreshDrawer } 
     container.querySelector('#pm-reset-bubble-btn')?.addEventListener('click', () => {
         resetBubblePosition();
         window.toastr?.info?.('悬浮球位置已重置至默认推荐位置', '持续记忆');
+    });
+
+    // 界面外观主题 3 段切换 (自动跟随 / 浅色 / 暗夜)
+    container.querySelectorAll('.pm-theme-seg-btn[data-ui-theme]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const pref = btn.getAttribute('data-ui-theme') || 'auto';
+            updateSettings({ uiTheme: pref });
+            saveSettingsImmediately();
+            const effective = syncAllUiThemes(pref);
+            const resolved = resolveEffectiveUiTheme(pref);
+            const nameMap = { auto: `自动跟随 (${resolved === 'dark' ? '暗夜' : '浅色'})`, light: '浅色', dark: '暗夜' };
+            window.toastr?.info?.(`界面外观：${nameMap[pref] || effective}`, '持续记忆');
+            refresh();
+            refreshDrawer();
+        });
     });
 
     // 独立提炼 API 配置监听

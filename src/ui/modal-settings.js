@@ -9,7 +9,7 @@ import { DEFAULT_SETTINGS } from '../config.js';
 import { getSettings, updateSettings, saveSettingsImmediately } from '../settings.js';
 import { reindexAllMemories } from '../memory-ops.js';
 import { testEmbeddingApiConnection } from '../semantic.js';
-import { escapeHtml, GAMEPLAY_PRESETS, applyGameplayPreset } from './common.js';
+import { escapeHtml, GAMEPLAY_PRESETS, applyGameplayPreset, getEffectiveUiTheme } from './common.js';
 
 /**
  * 弹出详细与高级参数设置模态面板
@@ -24,7 +24,7 @@ export function showAdvancedSettingsModal(options = {}) {
     const settings = getSettings();
 
     const modalHtml = `
-        <div class="pm-modal-backdrop" id="pm-advanced-settings-modal">
+        <div class="pm-modal-backdrop" id="pm-advanced-settings-modal" data-pm-theme="${getEffectiveUiTheme()}">
             <div class="pm-modal-card" style="width: 94%; max-width: 680px; max-height: 88vh; display: flex; flex-direction: column; padding: 16px 20px; box-sizing: border-box; background: #ffffff; border-radius: 10px; border: 1px solid #cbd5e1; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.25);">
                 <div class="pm-modal-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;">
                     <span style="font-weight: 700; color: #0f172a; font-size: 14px; display: flex; align-items: center; gap: 8px;">

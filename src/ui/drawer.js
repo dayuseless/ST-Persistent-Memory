@@ -13,7 +13,7 @@
 import { MODULE_NAME, STATUS_BAR_PRESETS } from '../config.js';
 import { getState, getSettings, updateSettings, saveSettingsImmediately } from '../state.js';
 import { triggerAsyncDigest, testCustomApiConnection } from '../extractor.js';
-import { escapeHtml, applyApiPreset, restoreRecommendedDefaults, GAMEPLAY_PRESETS, applyGameplayPreset } from './common.js';
+import { escapeHtml, applyApiPreset, restoreRecommendedDefaults, GAMEPLAY_PRESETS, applyGameplayPreset, applyUiTheme } from './common.js';
 import { showAdvancedSettingsModal, showInjectionInspectorModal } from './modal.js';
 import { renderStatusBar } from './statusbar.js';
 
@@ -159,6 +159,7 @@ export function createNativeExtensionDrawer(onToggleHUD, onRenderPanel) {
     `;
 
     container.appendChild(drawerWrapper);
+    applyUiTheme(drawerWrapper);
 
     renderNativeDrawerContent(onToggleHUD, onRenderPanel);
 }
@@ -204,6 +205,9 @@ export function renderNativeDrawerContent(onToggleHUD, onRenderPanel) {
     const state = getState();
     const scene = state.scene || {};
     const memories = state.memories || [];
+
+    const wrapper = document.getElementById('pm-native-container');
+    if (wrapper) applyUiTheme(wrapper);
 
     content.innerHTML = `
         <div class="pm-native-box">
