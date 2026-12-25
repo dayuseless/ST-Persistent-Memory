@@ -126,9 +126,9 @@ export function renderMemoryCard(mem, selectedMemoryIds = new Set(), currentFloo
                 </div>
             </div>
             <div class="pm-card-content" data-role="view-content">${escapeHtml(mem.content)}</div>
-            <div class="pm-card-bottom-row" style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px; gap: 6px; flex-wrap: wrap;">
+            <div class="pm-card-bottom-row">
                 ${keysHtml ? `<div class="pm-card-keys" data-role="view-keys">${keysHtml}</div>` : '<div></div>'}
-                <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+                <div class="pm-card-meta-actions">
                     ${Number.isFinite(mem.floor) && mem.floor > 0 ? `<span class="pm-floor-tag" title="记录于第 ${mem.floor} 轮">第${mem.floor}轮</span>` : ''}
                     ${lineageBtn}
                     ${mem.lorebook_ref && mem.lorebook_ref.entry_name ? `

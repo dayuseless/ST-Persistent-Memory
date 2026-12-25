@@ -29,6 +29,7 @@ let memoryFilter = 'active'; // 'active' | 'dormant' | 'archived' | 'all'
 let lorebookFilter = '';     // '' (全部) | '__unlinked__' (未关联) | '<entry_name>'
 let memorySearchQuery = '';  // 实时搜索过滤关键字
 let isQuickAddOpen = false;  // 手动新增表单默认折叠减负
+let isManageToolsOpen = false; // 批量/归并/回溯管理工具默认折叠减负
 const selectedMemoryIds = new Set(); // 批量操作选中的记忆 ID 集合
 
 const isTerminal = m => m.lifecycle && m.lifecycle !== MEMORY_LIFECYCLE.ACTIVE;
@@ -92,19 +93,19 @@ export function renderMemoriesTab({ c, state, settings }) {
 
     const currentFloor = Array.isArray(c?.chat) ? c.chat.length : (state.last_floor || 0);
     const isAllSelected = filteredMemories.length > 0 && filteredMemories.every(m => selectedMemoryIds.has(m.id));
+    const showManage = isManageToolsOpen || selectedMemoryIds.size > 0 || Boolean(lorebookFilter);
     const emptyGuideHtml = (settings.enabled !== false && memories.length === 0 && !memorySearchQuery && !lorebookFilter && memoryFilter === 'active')
         ? `<div class="pm-empty-onboarding">
-                <i class="fa-solid fa-sparkles" style="font-size: 22px; margin-bottom: 6px; display: block; color: #2563eb;"></i>
+                <i class="fa-solid fa-sparkles" style="font-size: 20px; margin-bottom: 6px; display: block; color: #2563eb;"></i>
                 <div style="font-weight: 700; font-size: 13px; color: #0f172a;">记忆库还是空的</div>
-                <div style="font-size: 11px; margin-top: 4px; line-height: 1.45;">
-                    正常对话时将按节律自动沉淀；也可以点击下方按钮立即提炼或手记一条。<br>
-                    小技巧：聊天框支持 <code>/remember</code> 记事、<code>/trace</code> 看生成痕迹。
+                <div style="font-size: 11.5px; margin-top: 4px; line-height: 1.5;">
+                    对话时将按节律自动沉淀，也可点击下方按钮立即提炼或手动记录。
                 </div>
                 <div class="pm-empty-actions">
-                    <button type="button" id="pm-empty-digest-btn" class="pm-btn-primary" style="width: auto; padding: 5px 12px; font-size: 11px;">
+                    <button type="button" id="pm-empty-digest-btn" class="pm-btn-primary" style="width: auto; padding: 6px 14px; font-size: 11.5px;">
                         <i class="fa-solid fa-bolt"></i> 立即提炼本轮
                     </button>
-                    <button type="button" id="pm-empty-add-btn" class="pm-btn-secondary" style="padding: 5px 12px; font-size: 11px;">
+                    <button type="button" id="pm-empty-add-btn" class="pm-btn-secondary" style="padding: 6px 14px; font-size: 11.5px;">
                         <i class="fa-solid fa-plus"></i> 手动记一条
                     </button>
                 </div>
@@ -120,33 +121,27 @@ export function renderMemoriesTab({ c, state, settings }) {
         <div class="pm-disabled-banner" id="pm-disabled-banner">
             <div class="pm-disabled-banner-text">
                 <i class="fa-solid fa-circle-pause"></i>
-                <span><b>持续记忆当前已暂停</b> · 开启后将自动记录现场与关键记忆</span>
+                <span><b>持续记忆已暂停</b> · 启用后自动记录</span>
             </div>
             <button type="button" id="pm-btn-quick-enable" class="pm-btn-primary" style="width: auto; padding: 4px 10px; font-size: 11px; flex-shrink: 0;">
                 <i class="fa-solid fa-power-off"></i> 立即启用
             </button>
         </div>` : ''}
 
-        <!-- 统计数据横幅 (大号清晰数字) -->
+        <!-- 单行清爽统计指标条 -->
         <div class="pm-stats-banner">
-            <div class="pm-stat-box">
-                <span class="pm-stat-label"><i class="fa-solid fa-thumbtack"></i> 常驻记忆</span>
-                <span class="pm-stat-value pm-text-amber">${pinnedCount} <span style="font-size: 11px; font-weight: 500; color: #64748b;">/ ${settings.maxPinnedCount || 5}</span></span>
-            </div>
-            <div class="pm-stat-box">
-                <span class="pm-stat-label"><i class="fa-solid fa-bolt"></i> 动态触发</span>
-                <span class="pm-stat-value pm-text-emerald">${triggeredCount} <span style="font-size: 11px; font-weight: 500; color: #64748b;">/ ${settings.maxTriggeredCount || 5}</span></span>
-            </div>
-            <div class="pm-stat-box" id="pm-stat-token-inspect" style="cursor: pointer;" title="点击打开即时注入透视镜 (查看完整 Prompt 与各条记忆得分细则)">
-                <span class="pm-stat-label"><i class="fa-solid fa-gauge-high"></i> 估算占用 (点击透视)</span>
-                <span class="pm-stat-value pm-text-sky">~${activeTokenEstimate} <span style="font-size: 11px; font-weight: 500; color: #64748b;">/ ${settings.maxTotalMemoryTokens || 450}T</span></span>
-            </div>
+            <span class="pm-stat-inline">常驻 <b>${pinnedCount}</b><span class="pm-stat-cap">/${settings.maxPinnedCount || 5}</span></span>
+            <span class="pm-stat-inline">触发 <b>${triggeredCount}</b><span class="pm-stat-cap">/${settings.maxTriggeredCount || 5}</span></span>
+            <button type="button" id="pm-stat-token-inspect" class="pm-stat-inline pm-stat-inspect-btn" title="点击打开即时注入透视镜 (查看完整 Prompt 与各条记忆得分细则)">
+                ~<b>${activeTokenEstimate}</b><span class="pm-stat-cap">/${settings.maxTotalMemoryTokens || 450}T</span>
+                <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:9px;opacity:0.65;"></i>
+            </button>
         </div>
 
         ${renderChannelStatusBanner(getChannelObservabilitySnapshot({ c, state, settings }), { compactWhenHealthy: true })}
 
-        <!-- P0 实时搜索框与批量管理条 -->
-        <div class="pm-search-wrap pm-mb-8">
+        <!-- 实时搜索框 -->
+        <div class="pm-search-wrap">
             <div class="pm-search-box">
                 <i class="fa-solid fa-magnifying-glass pm-search-icon"></i>
                 <input type="text" id="pm-mem-search-input" class="pm-search-input" placeholder="实时搜索记忆内容、触发词、关联角色..." value="${escapeHtml(memorySearchQuery)}">
@@ -155,7 +150,7 @@ export function renderMemoriesTab({ c, state, settings }) {
         </div>
 
         ${selectedMemoryIds.size > 0 ? `
-        <div class="pm-bulk-bar pm-mb-8">
+        <div class="pm-bulk-bar">
             <span class="pm-bulk-badge"><i class="fa-solid fa-check-double"></i> 已选 <b>${selectedMemoryIds.size}</b> 项</span>
             <div class="pm-bulk-actions">
                 <button id="pm-bulk-pin" class="pm-bulk-btn" title="批量设为常驻"><i class="fa-solid fa-thumbtack pm-text-amber"></i> 常驻</button>
@@ -169,13 +164,13 @@ export function renderMemoriesTab({ c, state, settings }) {
         </div>` : ''}
 
         ${state.last_sync_error ? `
-        <div style="background: rgba(239, 68, 68, 0.08); border-left: 3px solid #ef4444; padding: 6px 10px; border-radius: 4px; margin-bottom: 8px; font-size: 11px;">
+        <div style="background: rgba(239, 68, 68, 0.08); border-left: 3px solid #ef4444; padding: 6px 10px; border-radius: 4px; font-size: 11px;">
             <span style="color: #dc2626; font-weight: 600;"><i class="fa-solid fa-triangle-exclamation"></i> 伴生标签解析未通过 (${escapeHtml(state.last_sync_error.time)}):</span>
             <span style="color: #64748b;"> ${escapeHtml(state.last_sync_error.error)}</span>
             <div style="font-family: monospace; font-size: 10px; opacity: 0.75; margin-top: 2px; word-break: break-all;">${escapeHtml(state.last_sync_error.rawSnippet || '')}</div>
         </div>` : ''}
         ${state.last_digest_error ? `
-        <div style="background: rgba(245, 158, 11, 0.08); border-left: 3px solid #f59e0b; padding: 6px 10px; border-radius: 4px; margin-bottom: 8px; font-size: 11px;">
+        <div style="background: rgba(245, 158, 11, 0.08); border-left: 3px solid #f59e0b; padding: 6px 10px; border-radius: 4px; font-size: 11px;">
             <span style="color: #d97706; font-weight: 600;"><i class="fa-solid fa-circle-exclamation"></i> 提炼请求异常:</span>
             <span style="color: #64748b;"> ${escapeHtml(state.last_digest_error)}</span>
         </div>` : ''}
@@ -183,7 +178,7 @@ export function renderMemoriesTab({ c, state, settings }) {
 
         ${isBacklogDigestRunning() ? `
         <!-- 全量回溯提炼进度指示器 -->
-        <div id="pm-backlog-progress-wrap" style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px;">
+        <div id="pm-backlog-progress-wrap" style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; padding: 8px 10px;">
             <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px; margin-bottom: 4px;">
                 <span id="pm-backlog-prog-text" style="color: #16a34a; font-weight: 600;"><i class="fa-solid fa-spinner fa-spin"></i> 正在全量回溯提炼历史记忆...</span>
                 <button id="pm-btn-cancel-backlog" style="background: none; border: 1px solid #fca5a5; color: #dc2626; border-radius: 4px; padding: 1px 6px; font-size: 10px; cursor: pointer;">中止</button>
@@ -195,53 +190,57 @@ export function renderMemoriesTab({ c, state, settings }) {
 
         ${(!isBacklogDigestRunning() && Array.isArray(c?.chat) && c.chat.length >= 6 && (!memories || memories.length === 0)) ? `
         <!-- 中途启用用户智能引导条 -->
-        <div class="pm-onboarding-card" style="background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%); border: 1px solid #bae6fd; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px;">
+        <div class="pm-onboarding-card" style="background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%); border: 1px solid #bae6fd; border-radius: 10px; padding: 12px 14px;">
             <div style="font-weight: 700; color: #0369a1; font-size: 12px; display: flex; align-items: center; gap: 6px;">
                 <i class="fa-solid fa-sparkles" style="color: #0284c7;"></i> 检测到长程历史会话 (${c.chat.length} 条消息)
             </div>
-            <div style="font-size: 11px; color: #475569; margin-top: 4px; line-height: 1.4;">
-                检测到当前会话尚未沉淀任何记忆。点击可一键从头分批回溯提炼，自动沉淀全量历史事实并建立精准的现场快照。
+            <div style="font-size: 11px; color: #475569; margin-top: 4px; line-height: 1.45;">
+                尚未沉淀任何记忆，可一键分批回溯提炼历史事实与现场快照。
             </div>
             <div style="margin-top: 8px;">
-                <button id="pm-btn-digest-all-start" class="pm-btn-primary" style="padding: 4px 12px; font-size: 11px; background: #0284c7; border-color: #0369a1; width: auto; cursor: pointer;">
+                <button id="pm-btn-digest-all-start" class="pm-btn-primary" style="padding: 5px 12px; font-size: 11px; background: #0284c7; border-color: #0369a1; width: auto; cursor: pointer;">
                     <i class="fa-solid fa-play"></i> 从头全量提炼 (${c.chat.length} 条)
                 </button>
             </div>
         </div>` : ''}
 
-        <!-- 记忆列表 -->
-        <div class="pm-section-card" style="flex: 1; display: flex; flex-direction: column;">
-            <div class="pm-section-header" style="flex-wrap: wrap; gap: 8px; justify-content: space-between;">
+        <!-- 无外框记忆列表区（消除框中套框） -->
+        <div class="pm-mem-section">
+            <div class="pm-mem-toolbar">
                 <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap;">
-                    <label class="pm-select-all-label" title="全选/反选当前筛选出的记忆">
-                        <input type="checkbox" id="pm-select-all-cb" ${isAllSelected ? 'checked' : ''}>
-                        <span style="font-size: 11px; margin-left: 2px;">全选</span>
-                    </label>
                     <button class="pm-filter-pill ${memoryFilter === 'active' ? 'pm-filter-active' : ''}" data-action="filter-mem" data-filter="active" title="常规活跃参与提示词注入的记忆">
                         活跃 (${activeCount})
                     </button>
                     <button class="pm-filter-pill ${memoryFilter === 'dormant' ? 'pm-filter-active' : ''}" data-action="filter-mem" data-filter="dormant" title="超期未提及自动沉睡、等待剧情触发唤醒的记忆">
-                        <i class="fa-solid fa-moon" style="color: #6366f1;"></i> 沉睡 (${dormantCount})
+                        沉睡 (${dormantCount})
                     </button>
                     <button class="pm-filter-pill ${memoryFilter === 'archived' ? 'pm-filter-active' : ''}" data-action="filter-mem" data-filter="archived" title="已结项/履约/证伪的历史记忆">
-                        <i class="fa-solid fa-box-archive"></i> 结项 (${terminalCount})
+                        结项 (${terminalCount})
                     </button>
                     <button class="pm-filter-pill ${memoryFilter === 'all' ? 'pm-filter-active' : ''}" data-action="filter-mem" data-filter="all">
                         全部 (${memories.length})
                     </button>
-                    ${uniqueLorebookEntries.length > 0 ? `
-                    <div style="display: inline-flex; align-items: center; margin-left: 4px;">
-                        <select id="pm-filter-lorebook" class="pm-lore-filter-select" title="按关联世界书条目筛选">
-                            <option value="" ${!lorebookFilter ? 'selected' : ''}>📖 全部设定 (${memories.length})</option>
-                            <option value="__unlinked__" ${lorebookFilter === '__unlinked__' ? 'selected' : ''}>📄 未关联设定 (${unlinkedCount})</option>
-                            ${uniqueLorebookEntries.map(name => {
-                                const count = memories.filter(m => m.lorebook_ref && m.lorebook_ref.entry_name === name).length;
-                                return `<option value="${escapeHtml(name)}" ${lorebookFilter === name ? 'selected' : ''}>📖 ${escapeHtml(name)} (${count})</option>`;
-                            }).join('')}
-                        </select>
-                    </div>` : ''}
                 </div>
-                <div style="display: flex; gap: 6px; align-items: center;">
+                <button type="button" id="pm-toggle-manage-btn" class="pm-manage-toggle-btn ${showManage ? 'pm-manage-open' : ''}" title="展开批量选择、世界书筛选与回溯/归并工具">
+                    <i class="fa-solid fa-sliders"></i> 管理
+                </button>
+            </div>
+            ${showManage ? `
+            <div class="pm-manage-drawer">
+                <label class="pm-select-all-label" title="全选/反选当前筛选出的记忆">
+                    <input type="checkbox" id="pm-select-all-cb" ${isAllSelected ? 'checked' : ''}>
+                    <span style="font-size: 11px; margin-left: 4px;">全选</span>
+                </label>
+                ${uniqueLorebookEntries.length > 0 ? `
+                <select id="pm-filter-lorebook" class="pm-lore-filter-select" title="按关联世界书条目筛选">
+                    <option value="" ${!lorebookFilter ? 'selected' : ''}>📖 全部设定 (${memories.length})</option>
+                    <option value="__unlinked__" ${lorebookFilter === '__unlinked__' ? 'selected' : ''}>📄 未关联设定 (${unlinkedCount})</option>
+                    ${uniqueLorebookEntries.map(name => {
+                        const count = memories.filter(m => m.lorebook_ref && m.lorebook_ref.entry_name === name).length;
+                        return `<option value="${escapeHtml(name)}" ${lorebookFilter === name ? 'selected' : ''}>📖 ${escapeHtml(name)} (${count})</option>`;
+                    }).join('')}
+                </select>` : ''}
+                <div style="display: flex; gap: 6px; align-items: center; margin-left: auto; flex-wrap: wrap;">
                     <button id="pm-btn-digest-backlog" class="pm-btn-secondary" style="padding: 3px 8px; font-size: 11px;" title="分批递进提炼历史未消化的上下文对话 (适应中途启用的用户)">
                         <i class="fa-solid fa-clock-rotate-left" style="color: #0284c7;"></i> 回溯提炼
                     </button>
@@ -249,12 +248,12 @@ export function renderMemoriesTab({ c, state, settings }) {
                         <i class="fa-solid fa-compress" style="color: #2563eb;"></i> 宏观归并
                     </button>
                     ${archivedOrTerminalCount > 0 ? `
-                    <button id="pm-purge-archived-btn" class="pm-btn-secondary" style="padding:3px 8px;font-size:11px;color:#dc2626" title="删除无关联终态记录，关联条目保留原文用于历史比对">
+                    <button id="pm-purge-archived-btn" class="pm-btn-secondary" style="padding: 3px 8px; font-size: 11px; color: #dc2626;" title="删除无关联终态记录，关联条目保留原文用于历史比对">
                         <i class="fa-solid fa-trash-can"></i> 整理终态
                     </button>` : ''}
                 </div>
-            </div>
-            <div class="pm-mem-list" id="pm-mem-list-container">
+            </div>` : ''}
+            <div class="pm-mem-list ${showManage ? 'pm-manage-mode' : ''}" id="pm-mem-list-container">
                 ${memCardsHtml}
             </div>
         </div>
@@ -617,6 +616,12 @@ export function bindMemoriesTabEvents(container, { onRefresh, onRefreshDrawer } 
         card.querySelector('[data-action="view-lineage"]')?.addEventListener('click', () => {
             showMemoryLineageModal(id);
         });
+    });
+
+    // 折叠/展开管理抽屉
+    container.querySelector('#pm-toggle-manage-btn')?.addEventListener('click', () => {
+        isManageToolsOpen = !isManageToolsOpen;
+        refresh();
     });
 
     // 记忆列表视图筛选 (活跃 / 归档 / 全部)

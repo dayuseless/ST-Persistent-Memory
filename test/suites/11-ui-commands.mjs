@@ -1,7 +1,7 @@
 /**
  * 测试套件: ui —— 界面组件 / 指令 / 悬浮球 / 状态栏
  * 被测模块: src/ui.js + src/ui/* + src/commands.js
- * 覆盖用例: 19 项 —— T38, T101, T102, T113, T114, T115, T116, T125, T126, T131, T132, T133, T134, T181, T225, T226, T227, T228, T229
+ * 覆盖用例: 20 项 —— T38, T101, T102, T113, T114, T115, T116, T125, T126, T131, T132, T133, T134, T181, T225, T226, T227, T228, T229, T230
  *
  * 说明: 用例尾部的数字是原矩阵中的执行序号，runner 按该序号全局升序执行，
  * 以保证拆分前后执行序列完全一致（用例之间共享宿主 mock 与状态缓存，
@@ -25,6 +25,8 @@ import { renderMemoryCard as cardsRenderMemoryCard } from '../../src/ui/cards.js
 import { applyGameplayPreset, API_PRESETS as commonApiPresets, estimateTokens as commonEstimateTokens, restoreRecommendedDefaults as commonRestoreDefaults, escapeHtml, GAMEPLAY_PRESETS, parseCssColorLuminance, detectHostDarkTheme, resolveEffectiveUiTheme } from '../../src/ui/common.js';
 import { renderChannelStatusBanner } from '../../src/ui/panel-diagnostics.js';
 import { renderMemoriesTab } from '../../src/ui/panel-memories.js';
+import { renderSceneTab } from '../../src/ui/panel-scene.js';
+import { renderSettingsTab } from '../../src/ui/panel-settings.js';
 import { importSillyTavernApiConfig as drawerImportSillyTavernApiConfig } from '../../src/ui/drawer.js';
 import { showAdvancedSettingsModal as modalShowAdvancedModal, showInjectionInspectorModal as modalShowInjectionInspectorModal, showPromoteLoreModal as modalShowPromoteLoreModal, showSyncLoreModal as modalShowSyncLoreModal } from '../../src/ui/modal.js';
 import { dispatchSceneUpdate, formatSceneTemplate, registerSceneMacros, renderStatusBarHtml } from '../../src/ui/statusbar.js';
@@ -1802,3 +1804,45 @@ test('T229: HUD 顶栏标签、暗夜模式 CSS 变量与状态栏皮肤快捷�
     assert.ok(statusbarJs.includes('pm-status-theme-btn'), '状态栏必须包含皮肤切换按钮');
     assert.ok(!traceModalJs.includes("zIndex = '9999999'"), 'modal-trace.js 不应硬编码 9999999 覆盖 CSS 堆叠层级');
 }, 229);
+
+test('T230: HUD 减负与留白重排契约（无嵌套记忆盒、默认折叠管理工具、设置单行摘要与清爽顶栏）', () => {
+    const currentFile = fileURLToPath(import.meta.url);
+    const rootDir = path.resolve(path.dirname(currentFile), '../../');
+    const uiJs = fs.readFileSync(path.join(rootDir, 'src/ui.js'), 'utf8');
+
+    assert.ok(!uiJs.includes('rev.<b>'), 'HUD 顶栏不应暴露内部 revision 计数');
+    assert.ok(uiJs.includes('pm-count-pill'), 'HUD 顶栏应保留轻量化数量胶囊');
+
+    const memHtml = renderMemoriesTab({
+        c: { chat: [] },
+        state: {
+            memories: [
+                { id: 'm_t230', content: '线索卡片', type: 'fact', scope: 'world', status: 'triggered', lifecycle: 'active' }
+            ]
+        },
+        settings: { ...DEFAULT_SETTINGS, enabled: true }
+    });
+    assert.ok(memHtml.includes('pm-mem-section'), '记忆列表应使用无框 pm-mem-section 容器');
+    assert.ok(!memHtml.includes('pm-section-card'), '记忆列表不得再包裹外层 pm-section-card 造成框中套框');
+    assert.ok(memHtml.includes('id="pm-toggle-manage-btn"'), '记忆列表必须提供管理折叠按钮');
+    assert.ok(memHtml.includes('id="pm-stat-token-inspect"'), '单行统计条必须保留即时注入透视入口');
+    assert.ok(!memHtml.includes('pm-manage-drawer'), '管理抽屉默认应处于折叠状态');
+
+    const settingsHtml = renderSettingsTab({
+        settings: { ...DEFAULT_SETTINGS, enabled: true }
+    });
+    assert.ok(settingsHtml.includes('pm-param-summary'), '设置页必须提供单行参数摘要条');
+    assert.ok(settingsHtml.includes('pm-gameplay-pill'), '设置页必须保留流派一键预设');
+    assert.ok(settingsHtml.includes('pm-theme-seg'), '设置页必须保留 3 段式主题开关');
+    assert.ok(settingsHtml.includes('id="pm-open-advanced-modal-btn"'), '设置页必须保留高级参数弹窗入口');
+    assert.ok(!settingsHtml.includes('自适应节律') && !settingsHtml.includes('长期演进维护'), '设置页不应保留冗余的 4 宫格宣传卡片');
+
+    const sceneHtml = renderSceneTab({
+        scene: { location: '王城广场', in_scene_characters: ['玩家'] },
+        settings: { ...DEFAULT_SETTINGS }
+    });
+    assert.ok(sceneHtml.includes('id="pm-scene-max-tokens"'), '现场页必须保留快照 Token 预算设置');
+    assert.ok(sceneHtml.includes('id="pm-rollback-scene-btn"') && sceneHtml.includes('id="pm-toggle-scene-history-btn"'), '现场页必须保留历史回滚与时光机开关');
+    assert.ok(sceneHtml.includes('id="pm-save-scene-btn"'), '现场页必须保留保存按钮');
+    assert.ok(!sceneHtml.includes('border: 1px dashed #bfdbfe'), '现场页不应再使用虚线蓝框嵌套预算设置');
+}, 230);

@@ -93,17 +93,17 @@ export function renderChannelStatusBanner(snapshot, options = {}) {
     const isCalm = snapshot.overallHealth === 'healthy' || snapshot.overallHealth === 'idle';
     if (options?.compactWhenHealthy && isCalm) {
         return `
-            <div class="pm-channel-banner pm-channel-compact" style="background: ${overallTheme.bg}; border: 1px solid ${overallTheme.border}; border-radius: 7px;">
+            <div class="pm-channel-banner pm-channel-compact">
                 <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; flex: 1;">
                     <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: ${digestTheme.dot}; flex-shrink: 0;"></span>
-                    <span style="font-weight: 600; color: #334155;">提炼:</span>
-                    <span style="color: ${digestTheme.text}; font-weight: 600;">${escapeHtml(d.providerLabel || '尚未执行')}</span>
-                    <span style="color: #94a3b8;">·</span>
+                    <span class="pm-channel-label">提炼:</span>
+                    <span class="pm-channel-val">${escapeHtml(d.providerLabel || '尚未执行')}</span>
+                    <span class="pm-channel-sep">·</span>
                     <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: ${embTheme.dot}; flex-shrink: 0;"></span>
-                    <span style="font-weight: 600; color: #334155;">向量:</span>
-                    <span style="color: ${embTheme.text}; font-weight: 600;">${escapeHtml(e.providerLabel || '本地 256D')}</span>
+                    <span class="pm-channel-label">向量:</span>
+                    <span class="pm-channel-val">${escapeHtml(e.providerLabel || '本地 256D')}</span>
                 </div>
-                ${showTraceBtn ? `<button type="button" id="pm-btn-open-trace-from-diag" data-trace-id="${escapeHtml(d.lastTraceId)}" class="pm-btn-sm" style="padding: 1px 6px; font-size: 10px; background: #fff; border: 1px solid #cbd5e1; color: #0369a1; border-radius: 4px; cursor: pointer; flex-shrink: 0;" title="在生成痕迹追踪图谱中定位本轮执行详情"><i class="fa-solid fa-diagram-project"></i> 追踪</button>` : ''}
+                ${showTraceBtn ? `<button type="button" id="pm-btn-open-trace-from-diag" data-trace-id="${escapeHtml(d.lastTraceId)}" class="pm-channel-trace-link" title="在生成痕迹追踪图谱中定位本轮执行详情"><i class="fa-solid fa-diagram-project"></i> 追踪</button>` : ''}
             </div>
         `;
     }

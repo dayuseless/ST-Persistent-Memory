@@ -299,8 +299,7 @@ function renderPanelContent() {
                     ? '<span class="pm-hero-pill" style="background: rgba(245, 158, 11, 0.16); color: #b45309; border-color: rgba(245, 158, 11, 0.35);">降级运行</span>'
                     : '');
             badgesEl.innerHTML = `
-                <span class="pm-hero-pill">rev.<b>${state.state_revision || 0}</b></span>
-                <span class="pm-hero-pill"><b>${memories.length}</b> 条</span>
+                <span class="pm-hero-pill pm-count-pill"><b>${memories.length}</b> 条</span>
                 ${healthPill}
             `;
         }

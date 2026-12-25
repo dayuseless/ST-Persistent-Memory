@@ -23,12 +23,12 @@ import { renderChannelStatusBanner } from './panel-diagnostics.js';
  */
 export function renderSettingsTab({ settings }) {
     return `
-        <!-- 全局启用总开关与悬浮球入口 -->
-        <div class="pm-section-card pm-mb-8">
-            <div class="flex-container alignitemscenter wide100p pm-mb-4" style="justify-content: space-between;">
-                <label class="pm-switch-wrapper flex1">
-                    <span style="font-weight: 700; color: #0f172a; font-size: 13px;">
-                        <i class="fa-solid fa-power-off" style="color: #2563eb;"></i> 启用持续记忆系统 (全局总开关)
+        <!-- 基础控制 -->
+        <div class="pm-section-card">
+            <div class="pm-settings-row pm-settings-row-first" title="持续记忆系统全局总开关">
+                <label class="pm-switch-wrapper wide100p">
+                    <span class="pm-settings-label pm-settings-label-strong">
+                        <i class="fa-solid fa-power-off" style="color: #2563eb;"></i> 启用持续记忆
                     </span>
                     <div class="pm-switch">
                         <input type="checkbox" id="pm-setting-hud-enabled" ${settings.enabled ? 'checked' : ''}>
@@ -36,11 +36,12 @@ export function renderSettingsTab({ settings }) {
                     </div>
                 </label>
             </div>
-            <div class="pm-switch-wrapper wide100p" style="padding-top: 8px; border-top: 1px solid #e2e8f0;">
-                <div style="color: #475569; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                    <i class="fa-solid fa-circle-dot" style="color: #2563eb;"></i>
-                    <span>屏幕快捷悬浮球 (关后可从右侧抽屉打开)</span>
-                    <button type="button" id="pm-reset-bubble-btn" class="pm-btn-test" style="padding: 1px 7px; font-size: 10px;" title="重置悬浮球到初始屏幕位置">
+            <div class="pm-settings-row" title="开关屏幕快捷悬浮球，关闭后仍可从顶部/右侧扩展菜单打开">
+                <div class="pm-settings-row-left">
+                    <span class="pm-settings-label">
+                        <i class="fa-solid fa-circle-dot" style="color: #2563eb;"></i> 快捷悬浮球
+                    </span>
+                    <button type="button" id="pm-reset-bubble-btn" class="pm-ghost-mini-btn" title="重置悬浮球到初始屏幕位置">
                         <i class="fa-solid fa-arrows-rotate"></i> 重置位置
                     </button>
                 </div>
@@ -49,10 +50,10 @@ export function renderSettingsTab({ settings }) {
                     <span class="pm-slider"></span>
                 </label>
             </div>
-            <div class="flex-container alignitemscenter wide100p" style="justify-content: space-between; padding-top: 6px; border-top: 1px dashed #e2e8f0; margin-top: 6px;">
-                <label class="pm-switch-wrapper flex1">
-                    <span style="color: #475569; font-size: 12px; font-weight: 600;">
-                        <i class="fa-solid fa-arrows-left-right-to-line" style="color: #10b981;"></i> 边缘吸附与静止半隐藏 (闲置时自动缩进侧边)
+            <div class="pm-settings-row" title="悬浮球闲置静止时自动向屏幕边缘半隐藏缩进">
+                <label class="pm-switch-wrapper wide100p">
+                    <span class="pm-settings-label">
+                        <i class="fa-solid fa-arrows-left-right-to-line" style="color: #10b981;"></i> 闲置自动贴边
                     </span>
                     <div class="pm-switch">
                         <input type="checkbox" id="pm-setting-hud-autodock" ${settings.bubbleAutoDock !== false ? 'checked' : ''}>
@@ -60,9 +61,9 @@ export function renderSettingsTab({ settings }) {
                     </div>
                 </label>
             </div>
-            <div class="flex-container alignitemscenter wide100p" style="justify-content: space-between; padding-top: 8px; border-top: 1px dashed #e2e8f0; margin-top: 6px; gap: 8px; flex-wrap: wrap;">
-                <span style="color: #475569; font-size: 12px; font-weight: 600;">
-                    <i class="fa-solid fa-circle-half-stroke" style="color: #6366f1;"></i> 界面外观主题
+            <div class="pm-settings-row pm-settings-row-last" style="gap: 8px; flex-wrap: wrap;">
+                <span class="pm-settings-label">
+                    <i class="fa-solid fa-circle-half-stroke" style="color: #6366f1;"></i> 界面外观
                 </span>
                 <div class="pm-theme-seg" role="group" aria-label="界面外观主题">
                     <button type="button" class="pm-theme-seg-btn ${(settings.uiTheme || 'auto') === 'auto' ? 'pm-theme-active' : ''}" data-ui-theme="auto" title="自动检测酒馆当前深浅色主题">自动跟随</button>
@@ -72,60 +73,60 @@ export function renderSettingsTab({ settings }) {
             </div>
         </div>
 
-        <!-- ⚡ 独立提炼 API 端点配置 (自定义兼容 OpenAI 格式) -->
-        <div class="pm-section-card pm-mb-8">
-            <label class="pm-switch-wrapper pm-mb-8">
+        <!-- 独立提炼 API -->
+        <div class="pm-section-card">
+            <label class="pm-switch-wrapper pm-mb-4">
                 <span class="pm-section-title">
-                    <i class="fa-solid fa-server"></i> 独立提炼 API (自定义兼容 OpenAI)
+                    <i class="fa-solid fa-server"></i> 独立提炼 API
                 </span>
                 <div class="pm-switch">
                     <input type="checkbox" id="pm-setting-custom-api-enabled" ${settings.useCustomApi ? 'checked' : ''}>
                     <span class="pm-slider"></span>
                 </div>
             </label>
-            <div style="font-size: 12px; color: #475569; margin-bottom: 10px; line-height: 1.4;">
-                提炼任务走通用 OpenAI 格式专属 API 独立发送（完全支持 DeepSeek、OpenAI、Claude 代理、通义千问、硅基流动、本地 Ollama / LM Studio / vLLM 等所有兼容接口）。完全脱离酒馆主聊天链路，彻底根除 DeepSeek 思维链丢失 400 报错与主提示词干扰。
+            <div class="pm-card-subtitle">
+                独立 OpenAI 兼容端点提炼，不干扰主对话与思维链。
             </div>
 
-            ${renderChannelStatusBanner(getChannelObservabilitySnapshot({ settings }))}
+            ${renderChannelStatusBanner(getChannelObservabilitySnapshot({ settings }), { compactWhenHealthy: true })}
 
-            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap;">
+            <div style="display: flex; gap: 8px; align-items: center; margin-top: 8px; margin-bottom: 10px; flex-wrap: wrap;">
                 <button type="button" id="pm-btn-dual-diagnose" class="pm-btn-test" title="同时分别探测独立提炼 API 与酒馆原生主模型通道，清晰定位 CORS 与降级路径">
-                    <i class="fa-solid fa-stethoscope"></i> 双轨诊断 (独立 + 酒馆原生)
+                    <i class="fa-solid fa-stethoscope"></i> 双轨诊断
                 </button>
             </div>
             <div id="pm-dual-diag-result" style="display: none; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 11px; line-height: 1.5;"></div>
 
             <div id="pm-custom-api-fields" style="${settings.useCustomApi ? 'display: block;' : 'display: none;'}">
                 <div class="pm-input-row">
-                    <label class="pm-input-label">API Base URL (例如 https://api.openai.com/v1 或本地 http://localhost:11434/v1):</label>
-                    <input type="text" id="pm-setting-custom-api-url" class="pm-input" value="${escapeHtml(settings.customApiUrl || '')}" placeholder="https://api.openai.com/v1">
+                    <label class="pm-input-label">API Base URL</label>
+                    <input type="text" id="pm-setting-custom-api-url" class="pm-input" value="${escapeHtml(settings.customApiUrl || '')}" placeholder="https://api.openai.com/v1 或 http://localhost:11434/v1">
                 </div>
 
                 <div class="pm-grid-2col pm-mb-8">
                     <div class="pm-input-row" style="margin-bottom: 0;">
-                        <label class="pm-input-label">API Key (密钥):</label>
-                        <input type="password" id="pm-setting-custom-api-key" class="pm-input" value="${escapeHtml(settings.customApiKey || '')}" placeholder="sk-... (无密码端点可留空)">
+                        <label class="pm-input-label">API Key</label>
+                        <input type="password" id="pm-setting-custom-api-key" class="pm-input" value="${escapeHtml(settings.customApiKey || '')}" placeholder="sk-... (无密码可留空)">
                     </div>
                     <div class="pm-input-row" style="margin-bottom: 0;">
-                        <label class="pm-input-label">模型名称:</label>
+                        <label class="pm-input-label">模型名称</label>
                         <input type="text" id="pm-setting-custom-api-model" class="pm-input" value="${escapeHtml(settings.customApiModel || 'gpt-4o-mini')}" placeholder="gpt-4o-mini">
                     </div>
                 </div>
 
                 <div style="display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap;">
                     <button id="pm-btn-test-api" class="pm-btn-test">
-                        <i class="fa-solid fa-plug"></i> 测试 API 连通性
+                        <i class="fa-solid fa-plug"></i> 测试连通性
                     </button>
                     <button id="pm-btn-import-st-api" class="pm-btn-test" title="一键同步酒馆主连接设置中填写的 Custom / OpenAI 端点与模型">
-                        <i class="fa-solid fa-file-import"></i> 同步酒馆主 API 配置
+                        <i class="fa-solid fa-file-import"></i> 同步酒馆主 API
                     </button>
                     <span id="pm-api-test-status" style="font-size: 11px; font-weight: 500;"></span>
                 </div>
 
-                <div class="pm-input-row pm-mt-8" style="margin-top: 10px;">
+                <div class="pm-input-row pm-mt-8" style="margin-top: 12px;">
                     <label class="pm-input-label" style="font-size: 11px; color: #475569;">
-                        <i class="fa-solid fa-wand-magic-sparkles" style="color: #2563eb;"></i> 快速填充常用 API 预设：
+                        <i class="fa-solid fa-wand-magic-sparkles" style="color: #2563eb;"></i> 快速填充预设
                     </label>
                     <div class="pm-preset-group">
                         <button type="button" class="pm-preset-pill" data-preset="deepseek">DeepSeek 官方</button>
@@ -138,102 +139,54 @@ export function renderSettingsTab({ settings }) {
             </div>
         </div>
 
-        <!-- 🚀 傻瓜式全托管运行概览与详细参数入口 -->
-        <div class="pm-section-card pm-mb-8">
-            <div class="pm-section-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <span class="pm-section-title" style="font-weight: 700; color: #0f172a; font-size: 13px; display: flex; align-items: center; gap: 6px;">
-                    <i class="fa-solid fa-wand-magic-sparkles" style="color: #2563eb;"></i> 傻瓜式全托管模式 (官方推荐)
-                </span>
-                <span class="pm-hero-pill" style="background: rgba(37, 99, 235, 0.1); color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.25); font-size: 11px; padding: 2px 8px; border-radius: 12px; font-weight: 600;">
-                    已就绪
+        <!-- 运行模式与流派预设 -->
+        <div class="pm-section-card">
+            <div class="pm-section-header" style="margin-bottom: 10px;">
+                <span class="pm-section-title">
+                    <i class="fa-solid fa-wand-magic-sparkles" style="color: #2563eb;"></i> 运行模式与流派预设
                 </span>
             </div>
-            <div style="font-size: 12px; color: #475569; margin-bottom: 12px; line-height: 1.5;">
-                无需繁杂调试，系统已根据酒馆最佳实践预置黄金调控参数。记忆提炼、Token 硬预算隔离、混合语义检索与长程归并全自动无感运行。
+
+            <div class="pm-preset-row">
+                ${Object.values(GAMEPLAY_PRESETS).map(gp => `
+                    <button type="button" class="pm-gameplay-pill ${(settings.activeGameplayPreset || '') === gp.id ? 'pm-gameplay-active' : ''}" data-gameplay="${gp.id}" title="${escapeHtml(gp.desc)}">
+                        <i class="fa-solid ${gp.icon}" style="color: ${gp.color};"></i> ${escapeHtml(gp.name)}
+                    </button>
+                `).join('')}
             </div>
 
-            <!-- 四大 RP 玩法流派专属一键预设 -->
-            <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px;">
-                <div style="font-size: 11px; font-weight: 700; color: #0f172a; margin-bottom: 4px; display: flex; align-items: center; justify-content: space-between;">
-                    <span><i class="fa-solid fa-gamepad" style="color: #6366f1;"></i> 玩法流派一键预设</span>
-                    <span style="font-size: 10px; color: #64748b; font-weight: normal;">点击即刻按题材自动调优</span>
-                </div>
-                <div class="pm-preset-row">
-                    ${Object.values(GAMEPLAY_PRESETS).map(gp => `
-                        <button type="button" class="pm-gameplay-pill ${(settings.activeGameplayPreset || '') === gp.id ? 'pm-gameplay-active' : ''}" data-gameplay="${gp.id}" title="${escapeHtml(gp.desc)}">
-                            <i class="fa-solid ${gp.icon}" style="color: ${gp.color};"></i> ${escapeHtml(gp.name)}
-                        </button>
-                    `).join('')}
-                </div>
+            <div class="pm-param-summary">
+                每 <b>${settings.asyncFrequency || 3}</b> 轮提炼 · 预算 <b>${settings.maxSceneTokens || 150}+${settings.maxTotalMemoryTokens || 450}T</b> · 满 <b>${settings.consolidateThreshold || 10}</b> 条归并 · <b>${settings.autoSleepTurns || 20}</b> 轮沉睡
             </div>
 
-            <!-- 4 宫格全托管规则简报 -->
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px;">
-                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px;">
-                    <div style="font-size: 11px; font-weight: 600; color: #0f172a; display: flex; align-items: center; gap: 4px;">
-                        <i class="fa-solid fa-clock-rotate-left" style="color: #f59e0b;"></i> 自适应节律
-                    </div>
-                    <div style="font-size: 11px; color: #64748b; margin-top: 2px;">
-                        每 ${settings.asyncFrequency || 3} 轮后台静默提炼，智能过滤无剧情闲聊
-                    </div>
-                </div>
-                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px;">
-                    <div style="font-size: 11px; font-weight: 600; color: #0f172a; display: flex; align-items: center; gap: 4px;">
-                        <i class="fa-solid fa-shield-halved" style="color: #10b981;"></i> Token 安全预算
-                    </div>
-                    <div style="font-size: 11px; color: #64748b; margin-top: 2px;">
-                        快照 ${settings.maxSceneTokens || 150} T + 记忆 ${settings.maxTotalMemoryTokens || 450} T 动态硬上限
-                    </div>
-                </div>
-                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px;">
-                    <div style="font-size: 11px; font-weight: 600; color: #0f172a; display: flex; align-items: center; gap: 4px;">
-                        <i class="fa-solid fa-brain" style="color: #8b5cf6;"></i> 混合语义检索
-                    </div>
-                    <div style="font-size: 11px; color: #64748b; margin-top: 2px;">
-                        本地向量引擎 + 关键词近义关联召回
-                    </div>
-                </div>
-                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px;">
-                    <div style="font-size: 11px; font-weight: 600; color: #0f172a; display: flex; align-items: center; gap: 4px;">
-                        <i class="fa-solid fa-boxes-packing" style="color: #0284c7;"></i> 长期演进维护
-                    </div>
-                    <div style="font-size: 11px; color: #64748b; margin-top: 2px;">
-                        满 ${settings.consolidateThreshold || 10} 条自动宏观归并，${settings.autoSleepTurns || 20} 轮闲置沉睡
-                    </div>
-                </div>
-            </div>
-
-            <!-- 详细设置入口与一键恢复 -->
-            <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
                 <button id="pm-open-advanced-modal-btn" class="pm-btn-primary" style="flex: 1; padding: 9px 14px; font-size: 12px; background: #2563eb; border-color: #1d4ed8;">
-                    <i class="fa-solid fa-sliders"></i> 打开详细与高级参数设置 (弹出面板)
+                    <i class="fa-solid fa-sliders"></i> 高级参数设置
                 </button>
                 <button id="pm-restore-defaults-quick-btn" class="pm-btn-secondary" style="padding: 9px 14px; font-size: 12px;" title="将除 API 外的全部底层参数还原为官方推荐黄金默认值">
-                    <i class="fa-solid fa-rotate-left"></i> 一键恢复推荐默认值
+                    <i class="fa-solid fa-rotate-left"></i> 恢复默认
                 </button>
             </div>
 
-            <div class="pm-mt-8" style="margin-top: 10px; border-top: 1px dashed #e2e8f0; padding-top: 8px;">
-                <button id="pm-save-all-settings-btn" class="pm-btn-primary" style="width: 100%; padding: 8px 14px; font-size: 12px; background: #059669; border-color: #047857;">
-                    <i class="fa-solid fa-floppy-disk"></i> 保存插件基础设置
-                </button>
-            </div>
+            <button id="pm-save-all-settings-btn" class="pm-btn-primary" style="width: 100%; padding: 9px 14px; font-size: 12px; background: #059669; border-color: #047857;">
+                <i class="fa-solid fa-floppy-disk"></i> 保存基础设置
+            </button>
         </div>
 
-        <!-- 记忆数据备份与跨会话迁移 -->
-        <div class="pm-section-card pm-mt-12" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-top: 14px;">
-            <div style="font-weight: 600; font-size: 13px; color: #1e293b; margin-bottom: 4px; display: flex; align-items: center; gap: 6px;">
-                <i class="fa-solid fa-file-export" style="color: #2563eb;"></i> 记忆数据备份与迁移
+        <!-- 数据备份与迁移 -->
+        <div class="pm-section-card">
+            <div class="pm-section-title" style="margin-bottom: 4px;">
+                <i class="fa-solid fa-file-export" style="color: #2563eb;"></i> 数据备份与迁移
             </div>
-            <div style="font-size: 12px; color: #64748b; margin-bottom: 10px; line-height: 1.4;">
-                可将当前会话的现场快照与全部记忆库导出为标准 JSON 备份文件，或导入外部备份进行智能合并。
+            <div class="pm-card-subtitle">
+                导出当前会话的快照与记忆，或导入 JSON 合并。
             </div>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                <button id="pm-export-memories-btn" class="pm-btn-secondary" style="cursor: pointer;">
-                    <i class="fa-solid fa-download"></i> 导出记忆数据 (JSON)
+            <div style="display: flex; gap: 8px;">
+                <button id="pm-export-memories-btn" class="pm-btn-secondary" style="flex: 1; cursor: pointer;">
+                    <i class="fa-solid fa-download"></i> 导出 JSON
                 </button>
-                <button id="pm-import-memories-btn" class="pm-btn-secondary" style="cursor: pointer;">
-                    <i class="fa-solid fa-upload"></i> 导入/合并记忆 (JSON)
+                <button id="pm-import-memories-btn" class="pm-btn-secondary" style="flex: 1; cursor: pointer;">
+                    <i class="fa-solid fa-upload"></i> 导入合并
                 </button>
                 <input type="file" id="pm-import-file-input" accept=".json" style="display: none;">
             </div>
@@ -500,7 +453,7 @@ export function bindSettingsTabEvents(container, { onRefresh, onRefreshDrawer } 
         if (btn) {
             btn.innerHTML = '<i class="fa-solid fa-check"></i> 设置已保存！';
             setTimeout(() => {
-                btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> 保存插件基础设置';
+                btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> 保存基础设置';
             }, 1800);
         }
         if (ok) {

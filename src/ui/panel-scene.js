@@ -74,69 +74,62 @@ export function renderSceneTab({ scene, settings }) {
     return `
         <div class="pm-section-card">
             <div class="pm-section-header">
-                <span class="pm-section-title"><i class="fa-solid fa-map-location-dot"></i> L0 现场快照 (Scene State)</span>
-                <span class="pm-hero-pill">现场置顶</span>
-            </div>
-            <div style="font-size: 12px; color: #475569; margin-bottom: 12px; line-height: 1.4;">
-                记录当前正在发生的客观局势。拥有独立硬 Token 预算（上限 ~${settings.maxSceneTokens || 150}），绝不遗忘此时此刻。
-            </div>
-
-            <div class="pm-grid-2col pm-mb-8" style="background: rgba(37, 99, 235, 0.04); border: 1px dashed #bfdbfe; border-radius: 6px; padding: 6px 10px; align-items: center;">
-                <div class="pm-input-row" style="margin-bottom: 0;">
-                    <label class="pm-input-label" style="font-weight: 600; color: #1e40af;"><i class="fa-solid fa-sliders"></i> 快照 Token 预算上限 (Tok):</label>
-                    <input type="number" id="pm-scene-max-tokens" class="pm-input" min="50" max="800" value="${settings.maxSceneTokens || 150}" title="现场快照所允许占用的独立硬 Token 预算 (默认 150，范围 50~800)">
-                </div>
-                <div class="pm-input-row" style="margin-bottom: 0; display: flex; align-items: center; justify-content: flex-start;">
-                    <span style="font-size: 11px; color: #64748b; line-height: 1.4;">💡 独立硬预算，超额自动截断保底</span>
-                </div>
-            </div>
-
-            <!-- 现场快照时光机操作条 -->
-            <div class="pm-scene-history-bar">
+                <span class="pm-section-title"><i class="fa-solid fa-map-location-dot"></i> L0 现场快照</span>
                 <div style="display: flex; gap: 6px; align-items: center;">
-                    <button id="pm-rollback-scene-btn" class="pm-bulk-btn" ${!hasHistory ? 'disabled style="opacity: 0.5; cursor: not-allowed;"' : ''} title="一键撤销并回滚到上一次快照">
-                        <i class="fa-solid fa-rotate-left"></i> 撤销回滚 (${sceneHistory.length})
+                    <button id="pm-rollback-scene-btn" class="pm-bulk-btn" ${!hasHistory ? 'disabled style="opacity: 0.45; cursor: not-allowed;"' : ''} title="一键撤销并回滚到上一次快照">
+                        <i class="fa-solid fa-rotate-left"></i> 撤销 (${sceneHistory.length})
                     </button>
                     <button id="pm-toggle-scene-history-btn" class="pm-bulk-btn" title="查看或折叠最近快照历史记录">
-                        <i class="fa-solid fa-clock-rotate-left"></i> ${isSceneHistoryOpen ? '收起历史' : '历史时光机'}
+                        <i class="fa-solid fa-clock-rotate-left"></i> ${isSceneHistoryOpen ? '收起历史' : '历史'}
                     </button>
                 </div>
-                <span style="font-size: 10px; color: #64748b;">秒级纠偏模型幻觉</span>
+            </div>
+            <div class="pm-card-subtitle">
+                记录当前局势并独立置顶注入，不挤占常规记忆配额。
             </div>
             ${historyHtml}
 
             <div class="pm-input-row">
-                <label class="pm-input-label"><i class="fa-solid fa-location-dot"></i> 当前地点环境:</label>
+                <label class="pm-input-label"><i class="fa-solid fa-location-dot"></i> 地点</label>
                 <input type="text" id="pm-scene-location" class="pm-input" value="${escapeHtml(scene.location || '')}" placeholder="例如: 阳谷县临街炊饼铺内堂">
             </div>
 
             <div class="pm-input-row">
-                <label class="pm-input-label"><i class="fa-solid fa-clock"></i> 当前时段与天气环境:</label>
+                <label class="pm-input-label"><i class="fa-solid fa-clock"></i> 时间与环境</label>
                 <input type="text" id="pm-scene-time" class="pm-input" value="${escapeHtml(scene.time || '')}" placeholder="例如: 傍晚时分，窗外细雨蒙蒙">
             </div>
 
             <div class="pm-input-row">
-                <label class="pm-input-label"><i class="fa-solid fa-person-running"></i> 当前正在进行的动作与细节:</label>
-                <textarea id="pm-scene-action" class="pm-input" rows="2" style="resize: vertical; min-height: 48px; line-height: 1.4;" placeholder="例如: 两人坐在桌前，正端起茶碗饮用。窗外雨势渐大，屋内烛火摇曳。">${escapeHtml(scene.action || '')}</textarea>
+                <label class="pm-input-label"><i class="fa-solid fa-person-running"></i> 正在进行</label>
+                <textarea id="pm-scene-action" class="pm-input" rows="2" style="resize: vertical; min-height: 52px; line-height: 1.45;" placeholder="例如: 两人坐在桌前，正端起茶碗饮用">${escapeHtml(scene.action || '')}</textarea>
             </div>
 
             <div class="pm-grid-2col pm-mb-8">
                 <div class="pm-input-row" style="margin-bottom: 0;">
-                    <label class="pm-input-label"><i class="fa-solid fa-gauge"></i> 心理张力/即时氛围:</label>
+                    <label class="pm-input-label"><i class="fa-solid fa-gauge"></i> 氛围张力</label>
                     <input type="text" id="pm-scene-tension" class="pm-input" value="${escapeHtml(scene.tension || '')}" placeholder="例如: 表面平静，暗藏试探">
                 </div>
                 <div class="pm-input-row" style="margin-bottom: 0;">
-                    <label class="pm-input-label"><i class="fa-solid fa-triangle-exclamation"></i> 悬而未决的冲突焦点:</label>
-                    <input type="text" id="pm-scene-unresolved" class="pm-input" value="${escapeHtml(scene.unresolved || '')}" placeholder="例如: 药包已被金莲藏入袖中">
+                    <label class="pm-input-label"><i class="fa-solid fa-triangle-exclamation"></i> 悬念焦点</label>
+                    <input type="text" id="pm-scene-unresolved" class="pm-input" value="${escapeHtml(scene.unresolved || '')}" placeholder="例如: 药包已被藏入袖中">
                 </div>
             </div>
 
             <div class="pm-input-row pm-mb-12">
-                <label class="pm-input-label">
-                    <i class="fa-solid fa-users"></i> 现场在场角色 (知情权边界):
-                    <span style="font-weight: 400; color: #64748b;">(填 "自动" 为未知回退，填 "无" 为明确无人)</span>
+                <label class="pm-input-label" title="知情权边界：填“自动”表示未知回退，填“无”表示明确无人">
+                    <i class="fa-solid fa-users"></i> 在场角色
                 </label>
-                <input type="text" id="pm-scene-characters" class="pm-input" value="${escapeHtml(rawChars)}" placeholder="例如: 武大郎, 潘金莲">
+                <input type="text" id="pm-scene-characters" class="pm-input" value="${escapeHtml(rawChars)}" placeholder="角色名（逗号分隔），填“自动”或“无”" title="知情权边界：填“自动”为未知回退，填“无”为明确无人">
+            </div>
+
+            <div class="pm-inline-budget-row">
+                <label class="pm-input-label" for="pm-scene-max-tokens" style="margin: 0;" title="现场快照所允许占用的独立硬 Token 预算 (默认 150，范围 50~800)">
+                    <i class="fa-solid fa-sliders"></i> 快照预算上限
+                </label>
+                <div style="display: inline-flex; align-items: center; gap: 6px;">
+                    <input type="number" id="pm-scene-max-tokens" class="pm-input pm-inline-budget-input" min="50" max="800" value="${settings.maxSceneTokens || 150}" title="现场快照所允许占用的独立硬 Token 预算 (默认 150，范围 50~800)">
+                    <span class="pm-stat-cap">Tok</span>
+                </div>
             </div>
 
             <button id="pm-save-scene-btn" class="pm-btn-primary">
